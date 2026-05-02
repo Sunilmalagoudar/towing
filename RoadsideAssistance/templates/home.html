@@ -1,0 +1,358 @@
+{% extends 'base.html' %}
+
+{% block title %}Request Roadside Assistance{% endblock %}
+
+{% block hero %}
+<div class="hero-section text-center">
+    <div class="container">
+        <h1 class="display-4 fw-bold mb-4">Stuck on the road? We're here to help!</h1>
+        <p class="lead mb-4">Fast, reliable roadside assistance at your fingertips. No registration required.</p>
+        <div class="d-flex justify-content-center gap-3">
+            <a href="#request-form" class="btn btn-warning btn-lg px-4 fw-bold text-dark">Get Help Now</a>
+            <a href="{% url 'track_status' %}" class="btn btn-outline-light btn-lg px-4">Track Existing Request</a>
+        </div>
+    </div>
+</div>
+
+<!-- Our Locations Section -->
+<div class="container mb-5 py-4">
+    <div class="row text-center mb-4">
+        <div class="col-12">
+            <h2 class="fw-bold"><i class="fas fa-map-location-dot me-2 text-primary"></i>Our Service Hubs</h2>
+            <p class="text-muted">We provide 24/7 roadside assistance across these major locations</p>
+        </div>
+    </div>
+    <div class="row g-4 justify-content-center">
+        <div class="col-md-2 col-6 text-center">
+            <div class="card h-100 border-0 shadow-sm p-3 hover-lift">
+                <i class="fas fa-city fa-2x text-warning mb-2"></i>
+                <h6 class="fw-bold mb-0">Nugikeri</h6>
+            </div>
+        </div>
+        <div class="col-md-2 col-6 text-center">
+            <div class="card h-100 border-0 shadow-sm p-3 hover-lift">
+                <i class="fas fa-city fa-2x text-warning mb-2"></i>
+                <h6 class="fw-bold mb-0">Hubli</h6>
+            </div>
+        </div>
+        <div class="col-md-2 col-6 text-center">
+            <div class="card h-100 border-0 shadow-sm p-3 hover-lift">
+                <i class="fas fa-city fa-2x text-warning mb-2"></i>
+                <h6 class="fw-bold mb-0">Dharwad</h6>
+                <small class="text-muted">(New Bus Stand)</small>
+            </div>
+        </div>
+        <div class="col-md-2 col-6 text-center">
+            <div class="card h-100 border-0 shadow-sm p-3 hover-lift">
+                <i class="fas fa-city fa-2x text-warning mb-2"></i>
+                <h6 class="fw-bold mb-0">Kittur</h6>
+            </div>
+        </div>
+        <div class="col-md-2 col-6 text-center">
+            <div class="card h-100 border-0 shadow-sm p-3 hover-lift">
+                <i class="fas fa-city fa-2x text-warning mb-2"></i>
+                <h6 class="fw-bold mb-0">Belgum</h6>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .hover-lift {
+        transition: transform 0.2s;
+    }
+
+    .hover-lift:hover {
+        transform: translateY(-5px);
+    }
+</style>
+
+<!-- AI Chatbot UI -->
+<div id="chatbot-container" class="position-fixed bottom-0 end-0 m-4" style="z-index: 1000;">
+    <button id="chatbot-toggle" class="btn btn-warning rounded-circle shadow-lg p-3">
+        <i class="fas fa-robot fs-3"></i>
+    </button>
+    <div id="chatbot-window" class="card shadow-lg d-none"
+        style="width: 350px; height: 500px; bottom: 80px; position: absolute; right: 0;">
+        <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center">
+            <h5 class="mb-0 fw-bold"><i class="fas fa-robot me-2"></i>Roadside AI Assistant</h5>
+            <button type="button" class="btn-close" id="chatbot-close"></button>
+        </div>
+        <div class="card-body overflow-auto" id="chat-messages" style="background: #f8f9fa;">
+            <div class="mb-3">
+                <div class="bg-white p-2 rounded shadow-sm d-inline-block" style="max-width: 80%;">
+                    Hello! I'm your AI Roadside Assistant. What happened to your vehicle?
+                </div>
+            </div>
+        </div>
+        <div class="card-footer bg-white border-0">
+            <div class="input-group">
+                <input type="text" id="chat-input" class="form-control" placeholder="Type your issue...">
+                <button class="btn btn-warning" id="chat-send">
+                    <i class="fas fa-paper-plane"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        // Voice to Text functionality
+        const voiceBtns = document.querySelectorAll('.voice-btn');
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        if (SpeechRecognition) {
+            const recognition = new SpeechRecognition();
+            recognition.continuous = false;
+            recognition.lang = 'en-US';
+
+            voiceBtns.forEach(btn => {
+                btn.addEventListener('click', function () {
+                    const targetId = this.getAttribute('data-target');
+                    const targetInput = document.getElementById(targetId);
+
+                    this.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                    recognition.start();
+
+                    recognition.onresult = (event) => {
+                        const transcript = event.results[0][0].transcript;
+                        targetInput.value = transcript;
+                        this.innerHTML = '<i class="fas fa-microphone"></i>';
+                    };
+
+                    recognition.onerror = () => {
+                        this.innerHTML = '<i class="fas fa-microphone"></i>';
+                        alert('Voice recognition error. Please try again.');
+                    };
+
+                    recognition.onend = () => {
+                        this.innerHTML = '<i class="fas fa-microphone"></i>';
+                    };
+                });
+            });
+        } else {
+            voiceBtns.forEach(btn => btn.style.display = 'none');
+        }
+
+        // Chatbot functionality
+        const chatbotToggle = document.getElementById('chatbot-toggle');
+        const chatbotWindow = document.getElementById('chatbot-window');
+        const chatbotClose = document.getElementById('chatbot-close');
+        const chatInput = document.getElementById('chat-input');
+        const chatSend = document.getElementById('chat-send');
+        const chatMessages = document.getElementById('chat-messages');
+
+        chatbotToggle.addEventListener('click', () => chatbotWindow.classList.toggle('d-none'));
+        chatbotClose.addEventListener('click', () => chatbotWindow.classList.add('d-none'));
+
+        function addMessage(text, isUser = false) {
+            const div = document.createElement('div');
+            div.className = `mb-3 ${isUser ? 'text-end' : ''}`;
+            div.innerHTML = `
+            <div class="${isUser ? 'bg-warning text-dark' : 'bg-white'} p-2 rounded shadow-sm d-inline-block" style="max-width: 80%;">
+                ${text}
+            </div>
+        `;
+            chatMessages.appendChild(div);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        // Serviceable locations on Hubli–Belagavi NH48 corridor
+        const SERVICE_AREAS = [
+            'nugikeri', 'hubballi', 'dharwad', 'kittur',
+            'belagavi',
+
+
+
+        ];
+
+        function isServiceableArea(text) {
+            return SERVICE_AREAS.some(area => text.includes(area));
+        }
+
+        function getAIResponse(input) {
+            const lowerInput = input.toLowerCase();
+
+            // ── Service Area Check ──────────────────────────────────────────────
+            // If user mentions a location that is NOT on the route
+            const mentionsLocation = lowerInput.includes('bangalore') || lowerInput.includes('mumbai') ||
+                lowerInput.includes('pune') || lowerInput.includes('hyderabad') ||
+                lowerInput.includes('chennai') || lowerInput.includes('goa') ||
+                lowerInput.includes('mangalore') || lowerInput.includes('mysore') ||
+                lowerInput.includes('bijapur') || lowerInput.includes('vijayapura') ||
+                lowerInput.includes('gadag') || lowerInput.includes('hospet') ||
+                lowerInput.includes('davangere') || lowerInput.includes('shimoga') ||
+                lowerInput.includes('karwar') || lowerInput.includes('udupi') ||
+                lowerInput.includes('bellary') || lowerInput.includes('tumkur');
+
+            if (mentionsLocation && !isServiceableArea(lowerInput)) {
+                return "⚠️ Sorry, we currently operate <strong>only on the Hubli–Belagavi (NH48) corridor</strong>. " +
+                    "Our service hubs are at Hubli, Dharwad, Nugikeri, Kittur, and Belagavi. " +
+                    "For your location, we will reach out to you soon as we expand our coverage! 🙏";
+            }
+            // ───────────────────────────────────────────────────────────────────
+
+            if (lowerInput.includes('flat tire') || lowerInput.includes('puncture')) {
+                return "A flat tire can be stressful! Please pull over to a safe spot. I can dispatch a mechanic to change your tire for ₹70/km + service charges. Would you like to submit a request?";
+            } else if (lowerInput.includes('battery') || lowerInput.includes('start')) {
+                return "Battery issues? Try to see if your lights are dim. I can send a technician with a jumper cable or a replacement battery. Shall I help you book an assistance?";
+            } else if (lowerInput.includes('fuel') || lowerInput.includes('gas')) {
+                return "Out of fuel? No problem! Tell me your location in the form, and I'll send someone with a refill. Price is ₹70 per km for delivery.";
+            } else if (lowerInput.includes('overheat') || lowerInput.includes('smoke')) {
+                return "Engine overheating is serious! Please turn off the engine immediately and don't open the radiator cap. I'm ready to send a tow truck. Please fill out the form above.";
+            } else if (lowerInput.includes('where') || lowerInput.includes('location') || lowerInput.includes('area') || lowerInput.includes('service station') || lowerInput.includes('cover')) {
+                return "🗺️ We serve the <strong>Hubli–Belagavi (NH48) corridor</strong> only. Our service hubs are:<br>" +
+                    "📍 Nugikeri &nbsp;|&nbsp; Hubli &nbsp;|&nbsp; Dharwad &nbsp;|&nbsp; Kittur &nbsp;|&nbsp; Belagavi<br><br>" +
+                    "If you are in any other city, we will reach out to you soon as we expand!";
+            } else if (lowerInput.includes('price') || lowerInput.includes('cost') || lowerInput.includes('km') || lowerInput.includes('kilometer')) {
+                return "Our standard rate is ₹70 per kilometer. For example, if we travel 10km to reach you, it would be ₹700. The exact distance and price will be shown on your tracking page after you submit the form!";
+            }
+            return "I understand. That sounds like something our team can handle. Please fill out the form above with your details, and we'll calculate the exact distance and price for you!";
+        }
+
+        chatSend.addEventListener('click', () => {
+            const text = chatInput.value.trim();
+            if (text) {
+                addMessage(text, true);
+                chatInput.value = '';
+                setTimeout(() => {
+                    addMessage(getAIResponse(text));
+                }, 1000);
+            }
+        });
+
+        chatInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') chatSend.click();
+        });
+    });
+</script>
+{% endblock %}
+
+{% block content %}
+<div id="request-form" class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-header bg-warning text-dark py-3">
+                <h4 class="mb-0 fw-bold text-center">Submit Breakdown Request</h4>
+            </div>
+            <div class="card-body p-4">
+                <form method="POST" action="{% url 'home' %}">
+                    {% csrf_token %}
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="customer_name" class="form-label">Full Name</label>
+                            <input type="text" class="form-control" id="customer_name" name="customer_name" required
+                                placeholder="Enter full name(ex:sunil)">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="customer_email" class="form-label">Email Address</label>
+                            <input type="email" class="form-control" id="customer_email" name="customer_email" required
+                                placeholder="sunil@gmail.com">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="mobile" class="form-label">Mobile Number</label>
+                            <input type="tel" class="form-control" id="mobile" name="mobile" required
+                                placeholder="9876543210">
+                        </div>
+                        <div class="col-12">
+                            <label for="vehicle_details" class="form-label">Vehicle Details</label>
+                            <textarea class="form-control" id="vehicle_details" name="vehicle_details" rows="2" required
+                                placeholder="Make, Model, Color, Plate Number"></textarea>
+                        </div>
+                        <div class="col-12">
+                            <label for="location" class="form-label">Location</label>
+                            <div class="input-group">
+                                <input type="text" class="form-control" id="location" name="location" required
+                                    placeholder="Street address or landmark">
+                                <button class="btn btn-outline-secondary voice-btn" type="button"
+                                    data-target="location">
+                                    <i class="fas fa-microphone"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label for="problem_description" class="form-label">Problem Description</label>
+                            <div class="input-group">
+                                <textarea class="form-control" id="problem_description" name="problem_description"
+                                    rows="3" required
+                                    placeholder="What happened? (e.g., flat tire, engine overheat, out of fuel)"></textarea>
+                                <button class="btn btn-outline-secondary voice-btn" type="button"
+                                    data-target="problem_description">
+                                    <i class="fas fa-microphone"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="col-12 text-center mt-4">
+                            <button type="submit" class="btn btn-dark btn-lg px-5">Submit Request</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-5 text-center g-4">
+    <div class="col-md-4">
+        <div class="p-4 border rounded bg-white shadow-sm">
+            <i class="fas fa-bolt text-warning fs-1 mb-3"></i>
+            <h3>Quick Response</h3>
+            <p class="text-muted">Our nearest driver will be assigned as soon as you submit your request.</p>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="p-4 border rounded bg-white shadow-sm">
+            <i class="fas fa-shield-alt text-warning fs-1 mb-3"></i>
+            <h3>Safe & Secure</h3>
+            <p class="text-muted">All our drivers are verified professionals equipped with necessary tools.</p>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="p-4 border rounded bg-white shadow-sm">
+            <i class="fas fa-clock text-warning fs-1 mb-3"></i>
+            <h3>24/7 Support</h3>
+            <p class="text-muted">Day or night, rain or shine, we're always available to help you out.</p>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-5 pt-5 border-top" id="contact-us">
+    <div class="col-md-6">
+        <h2 class="fw-bold mb-4">Contact Our Team</h2>
+        <p class="lead text-muted mb-4">Have questions about our service or need partnership information? Get in touch
+            with us.</p>
+        <ul class="list-unstyled">
+            <li class="mb-3"><i class="fas fa-phone text-warning me-3"></i><strong>Emergency Hotline:</strong> 1800
+                4545 1832</li>
+            <li class="mb-3"><i class="fas fa-envelope text-warning me-3"></i><strong>Email:</strong>
+                perfectcarcare789@gmail.com</li>
+            <li class="mb-3"><i class="fas fa-map-marker-alt text-warning me-3"></i><strong>Headquarters:</strong>Near
+                New Bus Stand, Dharwad-580008</li>
+        </ul>
+    </div>
+    <div class="col-md-6">
+        <div class="card shadow-sm border-0">
+            <div class="card-body p-4">
+                <form method="POST" action="{% url 'contact_team' %}">
+                    {% csrf_token %}
+                    <div class="mb-3">
+                        <label class="form-label">Name</label>
+                        <input type="text" name="name" class="form-control" placeholder="Your Name" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Email</label>
+                        <input type="email" name="email" class="form-control" placeholder="Your Email" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Message</label>
+                        <textarea name="message" class="form-control" rows="4" placeholder="How can we help?"
+                            required></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-dark w-100 py-2">Send Message</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

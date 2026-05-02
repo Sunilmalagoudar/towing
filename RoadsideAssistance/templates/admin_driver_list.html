@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+
+{% block title %}Manage Drivers{% endblock %}
+
+{% block content %}
+<div class="row mb-4 align-items-center">
+    <div class="col-md-6">
+        <h2 class="fw-bold">Manage Drivers</h2>
+    </div>
+    <div class="col-md-6 text-md-end">
+        <a href="{% url 'admin_driver_registration' %}" class="btn btn-warning fw-bold text-dark">
+            <i class="fas fa-user-plus me-2"></i> Register New Driver
+        </a>
+    </div>
+</div>
+
+<div class="card shadow">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-dark">
+                <tr>
+                    <th>Name</th>
+                    <th>Username</th>
+                    <th>Mobile</th>
+                    <th>Vehicle</th>
+                    <th>Status</th>
+                    <th class="text-center">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for driver in drivers %}
+                <tr>
+                    <td><strong>{{ driver.user.get_full_name }}</strong></td>
+                    <td>{{ driver.user.username }}</td>
+                    <td>{{ driver.mobile }}</td>
+                    <td><span class="badge bg-light text-dark border">{{ driver.vehicle_number }}</span></td>
+                    <td>
+                        {% if driver.is_active %}
+                            <span class="badge bg-success">Active</span>
+                        {% else %}
+                            <span class="badge bg-danger">Inactive</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-center">
+                        <a href="{% url 'admin_driver_edit' driver.id %}" class="btn btn-sm btn-outline-primary me-1">
+                            <i class="fas fa-edit"></i> Edit
+                        </a>
+                        <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteModal{{ driver.id }}">
+                            <i class="fas fa-trash"></i> Delete
+                        </button>
+
+                        <!-- Delete Modal -->
+                        <div class="modal fade" id="deleteModal{{ driver.id }}" tabindex="-1">
+                            <div class="modal-dialog">
+                                <div class="modal-content">
+                                    <div class="modal-header">
+                                        <h5 class="modal-title">Delete Driver</h5>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    </div>
+                                    <div class="modal-body text-start">
+                                        Are you sure you want to delete driver <strong>{{ driver.user.get_full_name }}</strong>? This will also delete their login account.
+                                    </div>
+                                    <div class="modal-footer">
+                                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                        <a href="{% url 'admin_driver_delete' driver.id %}" class="btn btn-danger">Confirm Delete</a>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" class="text-center py-5 text-muted">No drivers registered in the system.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

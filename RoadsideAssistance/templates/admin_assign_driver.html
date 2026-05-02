@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+
+{% block title %}Manage Booking {{ booking.booking_id }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-header bg-dark text-white py-3">
+                <h4 class="mb-0">Manage Booking: {{ booking.booking_id }}</h4>
+            </div>
+            <div class="card-body p-4">
+                <div class="row mb-4">
+                    <div class="col-md-6">
+                        <p class="text-muted small fw-bold text-uppercase mb-1">Customer</p>
+                        <p class="h5">{{ booking.customer_name }}</p>
+                    </div>
+                    <div class="col-md-6">
+                        <p class="text-muted small fw-bold text-uppercase mb-1">Mobile</p>
+                        <p class="h5">{{ booking.mobile }}</p>
+                    </div>
+                    <div class="col-12 mt-3">
+                        <p class="text-muted small fw-bold text-uppercase mb-1">Location</p>
+                        <p class="h5">{{ booking.location }}</p>
+                    </div>
+                    <div class="col-12 mt-3">
+                        <p class="text-muted small fw-bold text-uppercase mb-1">Problem</p>
+                        <p>{{ booking.problem_description }}</p>
+                    </div>
+                </div>
+
+                <hr>
+
+                <form method="POST">
+                    {% csrf_token %}
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="driver_id" class="form-label fw-bold">Assign Driver</label>
+                            <select class="form-select" id="driver_id" name="driver_id">
+                                <option value="">-- Select Driver --</option>
+                                {% for driver in drivers %}
+                                <option value="{{ driver.id }}" {% if booking.assigned_driver.id == driver.id %}selected{% endif %}>
+                                    {{ driver.user.get_full_name }} ({{ driver.vehicle_number }})
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="status" class="form-label fw-bold">Update Status</label>
+                            <select class="form-select" id="status" name="status">
+                                {% for code, label in booking.STATUS_CHOICES %}
+                                <option value="{{ code }}" {% if booking.status == code %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-12 text-center mt-4">
+                            <button type="submit" class="btn btn-warning btn-lg px-5 fw-bold text-dark">Save Changes</button>
+                            <a href="{% url 'admin_dashboard' %}" class="btn btn-outline-secondary btn-lg px-4 ms-2">Cancel</a>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,132 @@
+{% extends 'base.html' %}
+
+{% block title %}System Reports{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12 d-flex justify-content-between align-items-center">
+        <h2 class="fw-bold">System Reports & Analytics</h2>
+        <a href="{% url 'admin_dashboard' %}" class="btn btn-outline-dark btn-sm">Back to Dashboard</a>
+    </div>
+    <div class="col-12">
+        <hr>
+    </div>
+</div>
+
+<!-- Charts Row -->
+<div class="row mb-5 g-4">
+    <div class="col-md-6">
+        <div class="card shadow h-100">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0">Booking Status Distribution</h5>
+            </div>
+            <div class="card-body">
+                <canvas id="statusChart" height="250"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card shadow h-100">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0">Driver Performance Leaderboard</h5>
+            </div>
+            <div class="card-body">
+                <canvas id="driverChart" height="250"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-12">
+        <div class="card shadow">
+            <div class="card-body">
+                <h5 class="card-title mb-4">Daily Service Report ({{ today|date:"M d, Y" }})</h5>
+                <p class="text-muted">Bookings received today: <strong>{{ daily_count }}</strong></p>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Booking ID</th>
+                                <th>Customer</th>
+                                <th>Status</th>
+                                <th>Location</th>
+                                <th>Time</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for booking in daily_bookings %}
+                            <tr>
+                                <td><strong>{{ booking.booking_id }}</strong></td>
+                                <td>{{ booking.customer_name }}</td>
+                                <td>
+                                    <span class="badge {% if booking.status == 'PENDING' %}bg-warning text-dark{% elif booking.status == 'COMPLETED' %}bg-success{% else %}bg-info{% endif %}">
+                                        {{ booking.status }}
+                                    </span>
+                                </td>
+                                <td>{{ booking.location }}</td>
+                                <td>{{ booking.created_at|date:"H:i" }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="5" class="text-center py-3">No bookings yet today.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Status Distribution Chart
+    const statusCtx = document.getElementById('statusChart').getContext('2d');
+    new Chart(statusCtx, {
+        type: 'doughnut',
+        data: {
+            labels: [{% for item in status_counts %}'{{ item.status }}',{% endfor %}],
+            datasets: [{
+                data: [{% for item in status_counts %}{{ item.count }},{% endfor %}],
+                backgroundColor: ['#ffc107', '#0d6efd', '#198756', '#dc3545', '#0dcaf0', '#6c757d'],
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'bottom' }
+            }
+        }
+    });
+
+    // Driver Performance Chart
+    const driverCtx = document.getElementById('driverChart').getContext('2d');
+    new Chart(driverCtx, {
+        type: 'bar',
+        data: {
+            labels: [{% for driver in driver_performance %}'{{ driver.user.first_name }}',{% endfor %}],
+            datasets: [{
+                label: 'Completed Tasks',
+                data: [{% for driver in driver_performance %}{{ driver.completed_tasks }},{% endfor %}],
+                backgroundColor: '#198756',
+            }, {
+                label: 'Avg Rating',
+                data: [{% for driver in driver_performance %}{{ driver.avg_rating|default:0 }},{% endfor %}],
+                backgroundColor: '#ffc107',
+                type: 'line',
+                yAxisID: 'y1',
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: { beginAtZero: true, title: { display: true, text: 'Tasks' } },
+                y1: { beginAtZero: true, position: 'right', max: 5, title: { display: true, text: 'Rating' } }
+            }
+        }
+    });
+</script>
+{% endblock %}

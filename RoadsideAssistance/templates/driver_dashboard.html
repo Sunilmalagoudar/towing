@@ -1,0 +1,180 @@
+{% extends 'base.html' %}
+
+{% block title %}Driver Dashboard{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12 d-flex justify-content-between align-items-center">
+        <h2 class="fw-bold">Welcome, {{ driver.user.first_name }}!</h2>
+        <a href="{% url 'logout' %}" class="btn btn-outline-danger btn-sm">Logout</a>
+    </div>
+    <div class="col-12 mt-2">
+        <p class="text-muted"><i class="fas fa-truck me-2"></i>Vehicle Number: <strong>{{ driver.vehicle_number }}</strong></p>
+        <hr>
+    </div>
+</div>
+
+<div class="row g-4 mb-5">
+    <div class="col-md-4">
+        <div class="card bg-warning text-dark shadow-sm">
+            <div class="card-body text-center py-4">
+                <h5 class="card-title fw-bold">Assigned Tasks</h5>
+                <p class="display-5 fw-bold mb-0">{{ assigned_tasks_count }}</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card bg-success text-white shadow-sm">
+            <div class="card-body text-center py-4">
+                <h5 class="card-title fw-bold">Completed Tasks</h5>
+                <p class="display-5 fw-bold mb-0">{{ completed_tasks_count }}</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-12">
+        <div class="card shadow-sm">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
+                <h5 class="mb-0 fw-bold">Active Breakdown Assignments</h5>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Booking ID</th>
+                            <th>Customer Name</th>
+                            <th>Distance/Price</th>
+                            <th>Location</th>
+                            <th>Status</th>
+                            <th class="text-center">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for booking in active_tasks %}
+                        <tr>
+                            <td><strong>{{ booking.booking_id }}</strong></td>
+                            <td>{{ booking.customer_name }}</td>
+                            <td>
+                                <span class="d-block small fw-bold text-primary">{{ booking.distance }} km</span>
+                                <span class="d-block small text-success">₹{{ booking.total_price }}</span>
+                            </td>
+                            <td>{{ booking.location }}</td>
+                            <td>
+                                <span class="badge {% if booking.status == 'ASSIGNED' %}bg-primary{% elif booking.status == 'ACCEPTED' %}bg-info{% elif booking.status == 'ON_THE_WAY' %}bg-warning text-dark{% else %}bg-secondary{% endif %} px-3 py-2">
+                                    {{ booking.get_status_display }}
+                                </span>
+                            </td>
+                            <td class="text-center">
+                                <div class="dropdown">
+                                    <button class="btn btn-sm btn-dark dropdown-toggle" type="button" data-bs-toggle="dropdown">
+                                        Update Status
+                                    </button>
+                                    <ul class="dropdown-menu dropdown-menu-end shadow">
+                                        {% if booking.status == 'ASSIGNED' %}
+                                        <li>
+                                            <form method="POST" action="{% url 'update_task_status' booking.id %}">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="status" value="ACCEPTED">
+                                                <button type="submit" class="dropdown-item py-2">Accept Request</button>
+                                            </form>
+                                        </li>
+                                        {% endif %}
+                                        {% if booking.status == 'ACCEPTED' or booking.status == 'ASSIGNED' %}
+                                        <li>
+                                            <form method="POST" action="{% url 'update_task_status' booking.id %}">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="status" value="ON_THE_WAY">
+                                                <button type="submit" class="dropdown-item py-2">On the way</button>
+                                            </form>
+                                        </li>
+                                        {% endif %}
+                                        {% if booking.status == 'ON_THE_WAY' %}
+                                        <li>
+                                            <form method="POST" action="{% url 'update_task_status' booking.id %}">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="status" value="COMPLETED">
+                                                <button type="submit" class="dropdown-item py-2">Mark as Completed</button>
+                                            </form>
+                                        </li>
+                                        <li><hr class="dropdown-divider"></li>
+                                        <li>
+                                            <button type="button" class="dropdown-item py-2 text-primary" data-bs-toggle="modal" data-bs-target="#qrModal{{ booking.id }}">
+                                                <i class="fas fa-qrcode me-2"></i>Show Payment QR
+                                            </button>
+                                        </li>
+                                        {% endif %}
+                                    </ul>
+                                </div>
+
+                                <!-- QR Modal -->
+                                <div class="modal fade" id="qrModal{{ booking.id }}" tabindex="-1">
+                                    <div class="modal-dialog modal-sm modal-dialog-centered">
+                                        <div class="modal-content text-center">
+                                            <div class="modal-header border-0 pb-0">
+                                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                            </div>
+                                            <div class="modal-body py-4">
+                                                <h6 class="fw-bold mb-3">Scan to Pay: ₹{{ booking.total_price }}</h6>
+                                                <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=upi://pay?pa=roadassist@upi%26pn=RoadsideAssistance%26am={{ booking.total_price }}%26cu=INR%26tn=BookingID-{{ booking.booking_id }}" 
+                                                     alt="UPI QR Code" class="img-fluid border p-2 bg-white rounded shadow-sm">
+                                                <p class="small text-muted mt-3 mb-0">Distance: {{ booking.distance }} km</p>
+                                                <p class="small fw-bold mt-1">UPI ID: roadassist@upi</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="5" class="text-center py-5 text-muted">
+                                <i class="fas fa-check-circle fs-1 mb-3 text-success d-block"></i>
+                                No active assignments at the moment.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mt-5">
+    <div class="col-12">
+        <div class="card shadow-sm">
+            <div class="card-header bg-light py-3">
+                <h5 class="mb-0 fw-bold">Recent Task History</h5>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Booking ID</th>
+                            <th>Customer</th>
+                            <th>Status</th>
+                            <th>Completed Date</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for booking in task_history %}
+                        <tr>
+                            <td>{{ booking.booking_id }}</td>
+                            <td>{{ booking.customer_name }}</td>
+                            <td><span class="badge bg-success">Completed</span></td>
+                            <td>{{ booking.updated_at|date:"M d, Y H:i" }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="4" class="text-center py-4 text-muted small">No task history found.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
