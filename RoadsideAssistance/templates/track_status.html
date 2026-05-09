@@ -154,174 +154,220 @@
 
                 <div class="mt-5">
                     <h5 class="fw-bold mb-3 text-center">
-                        <i class="fas fa-map-marked-alt me-2 text-primary"></i>Nearest Service Hub & Route
+                        <i class="fas fa-route me-2 text-primary"></i>Live Tracking Map
                     </h5>
 
                     <!-- Stats Row -->
-                    <div class="row mb-3 g-2 text-center">
-                        <div class="col-4">
-                            <div class="p-2 border rounded bg-light">
-                                <small class="text-muted d-block">Travel Distance</small>
-                                <span class="fw-bold text-primary">{{ booking.distance }} km</span>
-                            </div>
-                        </div>
-                        <div class="col-4">
-                            <div class="p-2 border rounded {% if booking.nearest_station %}bg-success bg-opacity-10 border-success{% else %}bg-light{% endif %}">
-                                <small class="text-muted d-block">Nearest Hub</small>
-                                <span class="fw-bold text-success">{{ booking.nearest_station|default:"Hubli" }}</span>
-                            </div>
-                        </div>
-                        <div class="col-4">
-                            <div class="p-2 border rounded bg-light">
-                                <small class="text-muted d-block">Hub Distance</small>
-                                <span class="fw-bold text-warning">
-                                    {% if booking.station_distance %}{{ booking.station_distance }} km{% else %}—{% endif %}
-                                </span>
+                    <div class="row mb-3 justify-content-center">
+                        <div class="col-md-6 text-center">
+                            <div class="p-3 border rounded shadow-sm bg-white">
+                                <small class="text-muted d-block text-uppercase fw-bold">Total Travel Distance</small>
+                                <span class="fs-4 fw-bold text-primary">{{ booking.distance }} km</span>
                             </div>
                         </div>
                     </div>
 
-                    {% if booking.nearest_station %}
-                    <div class="alert alert-info border-0 shadow-sm py-2 mb-3">
-                        <i class="fas fa-tools me-2"></i>
-                        <strong>{{ booking.nearest_station }} Service Hub</strong> is your closest station
-                        — approximately <strong>{{ booking.station_distance }} km</strong> away.
-                        A technician will depart from this hub to reach you.
-                    </div>
-                    {% endif %}
-
-                    <!-- Google Map: Station → Customer -->
-                    <div id="map" style="height: 450px; border-radius: 12px;" class="border shadow-sm"></div>
+                    <!-- Google Map: Origin → Destination -->
+                    <div id="live-map" style="height: 450px; border-radius: 12px;" class="border shadow-sm"></div>
                     <div id="map-summary" class="mt-2 text-center d-none">
-                        <span class="badge bg-success fs-6 me-2" id="map-dist">—</span>
-                        <span class="badge bg-primary fs-6" id="map-dur">—</span>
+                        <span class="badge bg-success fs-6 me-2" id="stat-dist">—</span>
+                        <span class="badge bg-primary fs-6" id="stat-eta">—</span>
                     </div>
                 </div></div>
 
+                {% if google_maps_api_key and google_maps_api_key != 'YOUR_GOOGLE_MAPS_API_KEY_HERE' %}
+                <!-- Google Maps JS API -->
+                <script src="https://maps.googleapis.com/maps/api/js?key={{ google_maps_api_key }}&libraries=geometry,places"></script>
 
-                <!-- Leaflet JS -->
+                <script>
+                (function(){
+                    // ── Data injected by Django ────────────────────────────────────
+                    const BOOKING_ID   = '{{ booking.booking_id }}';
+                    const ORIGIN = '{{ booking.location }}';
+                    const DESTINATION = '{{ booking.destination }}';
+
+                    // ── Initialise Google Map ─────────────────────────────────────
+                    const map = new google.maps.Map(document.getElementById("live-map"), {
+                        zoom: 12,
+                        center: { lat: {{ origin_lat|default:"15.3647" }}, lng: {{ origin_lng|default:"75.1240" }} },
+                        mapTypeControl: false,
+                        streetViewControl: false,
+                        fullscreenControl: true,
+                    });
+
+                    const directionsService = new google.maps.DirectionsService();
+                    const directionsRenderer = new google.maps.DirectionsRenderer({
+                        map: map,
+                        suppressMarkers: false,
+                        polylineOptions: {
+                            strokeColor: "#0d6efd",
+                            strokeWeight: 5,
+                            strokeOpacity: 0.8
+                        }
+                    });
+
+                    // ── Driver marker (yellow truck) ────────────
+                    let driverMarker = null;
+
+                    // ── Draw route via Google Maps ───────────────────
+                    function drawRoute(originStr, destStr) {
+                        directionsService.route({
+                            origin: originStr,
+                            destination: destStr,
+                            travelMode: google.maps.TravelMode.DRIVING
+                        }, (response, status) => {
+                            if (status === google.maps.DirectionsStatus.OK) {
+                                directionsRenderer.setDirections(response);
+                                const leg = response.routes[0].legs[0];
+                                
+                                document.getElementById('map-summary').classList.remove('d-none');
+                                document.getElementById('stat-dist').textContent = leg.distance.text;
+                                document.getElementById('stat-eta').textContent  = leg.duration.text;
+                            } else {
+                                console.error('Directions request failed due to ' + status);
+                            }
+                        });
+                    }
+
+                    // ── Smooth marker animation (Swiggy-style interpolation) ──────
+                    let animFrame = null;
+                    function animateMarker(marker, toLat, toLng, steps=40) {
+                        if (animFrame) cancelAnimationFrame(animFrame);
+                        const fromPos = marker.getPosition();
+                        const fromLat = fromPos.lat();
+                        const fromLng = fromPos.lng();
+                        let step = 0;
+                        function step_fn() {
+                            step++;
+                            const t = step / steps;
+                            marker.setPosition(new google.maps.LatLng(
+                                fromLat + (toLat - fromLat) * t,
+                                fromLng + (toLng - fromLng) * t
+                            ));
+                            if (step < steps) animFrame = requestAnimationFrame(step_fn);
+                        }
+                        animFrame = requestAnimationFrame(step_fn);
+                    }
+
+                    // ── Poll API every 5 seconds for driver position (like Swiggy) ─
+                    function pollTracking() {
+                        fetch(`/api/track/${BOOKING_ID}/`)
+                            .then(r => r.json())
+                            .then(data => {
+                                const dLat = data.driver_lat;
+                                const dLng = data.driver_lng;
+
+                                if (dLat && dLng) {
+                                    if (!driverMarker) {
+                                        driverMarker = new google.maps.Marker({
+                                            position: { lat: dLat, lng: dLng },
+                                            map: map,
+                                            icon: {
+                                                path: google.maps.SymbolPath.CIRCLE,
+                                                fillColor: '#ffc107',
+                                                fillOpacity: 1,
+                                                strokeWeight: 2,
+                                                strokeColor: '#000',
+                                                scale: 10
+                                            },
+                                            title: "Driver Location"
+                                        });
+                                    } else {
+                                        // Animate driver marker smoothly
+                                        animateMarker(driverMarker, dLat, dLng);
+                                    }
+                                    
+                                    // Update route from driver to customer destination
+                                    drawRoute(new google.maps.LatLng(dLat, dLng), DESTINATION);
+                                    
+                                    if (data.eta_minutes) {
+                                        document.getElementById('stat-eta').textContent = Math.round(data.eta_minutes) + ' min';
+                                    }
+                                }
+
+                                if (data.status === 'COMPLETED') {
+                                    document.getElementById('stat-eta').textContent = 'Arrived ✅';
+                                    clearInterval(poller);
+                                }
+                            })
+                            .catch(() => {/* network error, keep polling */});
+                    }
+
+                    // Initial route: Customer Location to Destination
+                    drawRoute(ORIGIN, DESTINATION);
+
+                    // Start polling (every 5 seconds)
+                    const poller = setInterval(pollTracking, 5000);
+                    pollTracking(); // immediate first call
+
+                }());
+                </script>
+                {% else %}
+                <!-- Fallback Leaflet Map (Free OpenStreetMap) -->
+                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
                 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
                 <style>
-                    @keyframes pulse {
-                        0%,100% { opacity:1; } 50% { opacity:.3; }
-                    }
                     .driver-icon {
                         background:#ffc107;border-radius:50%;width:38px;height:38px;
                         display:flex;align-items:center;justify-content:center;
                         box-shadow:0 0 0 4px rgba(255,193,7,.4);
                         font-size:18px;
-                        animation: driverPulse 2s infinite;
-                    }
-                    @keyframes driverPulse {
-                        0%,100% { box-shadow:0 0 0 4px rgba(255,193,7,.4); }
-                        50%      { box-shadow:0 0 0 12px rgba(255,193,7,.1); }
                     }
                     .customer-icon {
                         background:#dc3545;border-radius:50%;width:38px;height:38px;
                         display:flex;align-items:center;justify-content:center;
                         box-shadow:0 0 0 4px rgba(220,53,69,.35);
                         font-size:18px;
-                        animation: custPulse 2s infinite;
                     }
-                    @keyframes custPulse {
-                        0%,100% { box-shadow:0 0 0 4px rgba(220,53,69,.35); }
-                        50%      { box-shadow:0 0 0 14px rgba(220,53,69,.1); }
-                    }
-                    .hub-icon {
-                        background:#0d6efd;border-radius:50%;width:32px;height:32px;
+                    .dest-icon {
+                        background:#198754;border-radius:50%;width:38px;height:38px;
                         display:flex;align-items:center;justify-content:center;
-                        color:#fff;font-size:14px;
+                        box-shadow:0 0 0 4px rgba(25,135,84,.35);
+                        font-size:18px;
                     }
                 </style>
 
                 <script>
                 (function(){
-                    // ── Data injected by Django ────────────────────────────────────
-                    const BOOKING_ID   = '{{ booking.booking_id }}';
-                    const BOOKING_STATUS = '{{ booking.status }}';
-                    const ALL_STATIONS = {{ all_stations_json }};
+                    const BOOKING_ID = '{{ booking.booking_id }}';
+                    const ORIGIN_LAT = {{ origin_lat|default:"15.3647" }};
+                    const ORIGIN_LNG = {{ origin_lng|default:"75.1240" }};
+                    const DEST_LAT = {{ dest_lat|default:"15.3647" }};
+                    const DEST_LNG = {{ dest_lng|default:"75.1240" }};
 
-                    {% if station_info %}
-                    const STATION_LAT  = {{ station_info.lat }};
-                    const STATION_LNG  = {{ station_info.lng }};
-                    const STATION_NAME = '{{ booking.nearest_station }}';
-                    {% else %}
-                    const STATION_LAT  = 15.3647;
-                    const STATION_LNG  = 75.1240;
-                    const STATION_NAME = 'Hubli';
-                    {% endif %}
-
-                    // ── Initialise Leaflet map ─────────────────────────────────────
-                    const map = L.map('live-map', { zoomControl: true }).setView(
-                        [(STATION_LAT + 15.61)/2, (STATION_LNG + 74.82)/2], 10
-                    );
+                    const map = L.map('live-map').setView([(ORIGIN_LAT + DEST_LAT)/2, (ORIGIN_LNG + DEST_LNG)/2], 12);
                     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-                        maxZoom: 18,
+                        attribution: '© OpenStreetMap'
                     }).addTo(map);
 
-                    // ── Helper: create icon ────────────────────────────────────────
                     function makeIcon(html) {
                         return L.divIcon({ html, className:'', iconSize:[38,38], iconAnchor:[19,19] });
                     }
 
-                    // ── Customer marker (pulsing red pin) ─────────────────────────
-                    const custIcon = makeIcon('<div class="customer-icon">📍</div>');
-                    const custMarker = L.marker([STATION_LAT, STATION_LNG], {icon: custIcon})
-                        .addTo(map)
-                        .bindPopup('<b>📍 Your Location</b><br>{{ booking.location }}');
+                    const custMarker = L.marker([ORIGIN_LAT, ORIGIN_LNG], {icon: makeIcon('<div class="customer-icon">📍</div>')}).addTo(map).bindPopup('<b>📍 Your Location</b>');
+                    const destMarker = L.marker([DEST_LAT, DEST_LNG], {icon: makeIcon('<div class="dest-icon">🏁</div>')}).addTo(map).bindPopup('<b>🏁 Destination</b>');
+                    let driverMarker = null;
 
-                    // ── Driver marker (yellow truck, starts at station) ────────────
-                    const driverIcon = makeIcon('<div class="driver-icon">🚗</div>');
-                    let driverMarker = L.marker([STATION_LAT, STATION_LNG], {icon: driverIcon})
-                        .addTo(map)
-                        .bindPopup('<b>🚗 Your Driver</b><br>On the way to you!');
-
-                    // ── Service hub markers (blue dots) ───────────────────────────
-                    ALL_STATIONS.forEach(st => {
-                        const hubIcon = makeIcon('<div class="hub-icon">🔧</div>');
-                        L.marker([st.lat, st.lng], {icon: hubIcon})
-                            .addTo(map)
-                            .bindPopup(`<b>🔧 ${st.name} Hub</b><br>${st.address}`);
-                    });
-
-                    // ── Draw road route via OSRM (free, no key) ───────────────────
                     let routeLine = null;
                     function drawRoute(fromLat, fromLng, toLat, toLng) {
-                        const url = `https://router.project-osrm.org/route/v1/driving/` +
-                            `${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+                        const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
                         fetch(url)
                             .then(r => r.json())
                             .then(data => {
                                 if (routeLine) map.removeLayer(routeLine);
-                                const coords = data.routes[0].geometry.coordinates
-                                    .map(c => [c[1], c[0]]);
-                                routeLine = L.polyline(coords, {
-                                    color: '#ffc107', weight: 5, opacity: 0.85,
-                                    dashArray: '8,4'
-                                }).addTo(map);
+                                const coords = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+                                routeLine = L.polyline(coords, { color: '#0d6efd', weight: 5, opacity: 0.85 }).addTo(map);
 
-                                // Update stats
-                                const dist_m = data.routes[0].distance;
-                                const dur_s  = data.routes[0].duration;
-                                const dist_km = (dist_m/1000).toFixed(1);
-                                const eta_min = Math.ceil(dur_s/60);
+                                const dist_km = (data.routes[0].distance / 1000).toFixed(1);
+                                const eta_min = Math.ceil(data.routes[0].duration / 60);
+                                document.getElementById('map-summary').classList.remove('d-none');
                                 document.getElementById('stat-dist').textContent = dist_km + ' km';
-                                document.getElementById('stat-eta').textContent  =
-                                    BOOKING_STATUS === 'COMPLETED' ? 'Arrived ✅' :
-                                    eta_min < 2 ? 'Arriving now!' : eta_min + ' min';
-
-                                // Fit map to show both points
+                                document.getElementById('stat-eta').textContent  = eta_min + ' min';
                                 map.fitBounds(routeLine.getBounds(), {padding:[40,40]});
-                            })
-                            .catch(() => {
-                                document.getElementById('stat-eta').textContent = 'ETA unavailable';
-                            });
+                            }).catch(console.error);
                     }
 
-                    // ── Smooth marker animation (Swiggy-style interpolation) ──────
-                    let prevLat = STATION_LAT, prevLng = STATION_LNG;
                     let animFrame = null;
                     function animateMarker(marker, toLat, toLng, steps=40) {
                         if (animFrame) cancelAnimationFrame(animFrame);
@@ -340,55 +386,37 @@
                         animFrame = requestAnimationFrame(step_fn);
                     }
 
-                    // ── Poll API every 5 seconds for driver position (like Swiggy) ─
                     function pollTracking() {
                         fetch(`/api/track/${BOOKING_ID}/`)
                             .then(r => r.json())
                             .then(data => {
-                                // Update status badge
-                                document.getElementById('stat-status').textContent =
-                                    data.status_display || data.status;
-
                                 const dLat = data.driver_lat;
                                 const dLng = data.driver_lng;
 
                                 if (dLat && dLng) {
-                                    // Animate driver marker smoothly
-                                    animateMarker(driverMarker, dLat, dLng);
-                                    // Redraw route from driver → customer (nearest hub fallback)
-                                    drawRoute(dLat, dLng, STATION_LAT, STATION_LNG);
-                                    // Live ETA override from API
-                                    if (data.eta_minutes) {
-                                        document.getElementById('stat-eta').textContent =
-                                            Math.round(data.eta_minutes) + ' min';
+                                    if (!driverMarker) {
+                                        driverMarker = L.marker([dLat, dLng], {icon: makeIcon('<div class="driver-icon">🚗</div>')}).addTo(map);
+                                    } else {
+                                        animateMarker(driverMarker, dLat, dLng);
                                     }
-                                } else {
-                                    // No driver GPS yet — show station → customer route
-                                    if (prevLat === STATION_LAT) {
-                                        drawRoute(STATION_LAT, STATION_LNG, STATION_LAT, STATION_LNG);
-                                    }
+                                    drawRoute(dLat, dLng, DEST_LAT, DEST_LNG);
+                                    if (data.eta_minutes) document.getElementById('stat-eta').textContent = Math.round(data.eta_minutes) + ' min';
                                 }
 
                                 if (data.status === 'COMPLETED') {
-                                    document.getElementById('live-badge').textContent = '✅ DONE';
-                                    document.getElementById('live-badge').classList.replace('bg-danger','bg-success');
                                     document.getElementById('stat-eta').textContent = 'Arrived ✅';
                                     clearInterval(poller);
                                 }
-                            })
-                            .catch(() => {/* network error, keep polling */});
+                            }).catch(() => {});
                     }
 
-                    // Initial route: nearest hub → customer location (using hub coords)
-                    drawRoute(STATION_LAT, STATION_LNG, STATION_LAT, STATION_LNG);
-                    custMarker.setLatLng([STATION_LAT, STATION_LNG]);
-
-                    // Start polling (every 5 seconds)
+                    drawRoute(ORIGIN_LAT, ORIGIN_LNG, DEST_LAT, DEST_LNG);
                     const poller = setInterval(pollTracking, 5000);
-                    pollTracking(); // immediate first call
-
+                    pollTracking();
                 }());
                 </script>
+                {% endif %}
+
 
                 <!-- Rating and Feedback Form -->
                 {% if booking.status == 'COMPLETED' and not booking.rating %}

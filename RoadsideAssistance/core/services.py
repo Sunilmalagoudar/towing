@@ -13,6 +13,46 @@ except ImportError:
     print("--- googlemaps library not installed. Running in demo mode. ---")
     gmaps = None
 
+def geocode_osm(address):
+    import requests
+    # Check if address is already lat,lng
+    if isinstance(address, str) and ',' in address:
+        parts = address.split(',')
+        if len(parts) == 2:
+            try:
+                return float(parts[0].strip()), float(parts[1].strip())
+            except ValueError:
+                pass
+                
+    url = "https://nominatim.openstreetmap.org/search"
+    headers = {"User-Agent": "RoadsideAssistanceApp/1.0"}
+    # Remove extremely specific parts like "NH48" or specific street names if it fails,
+    # but initially try the whole address
+    params = {"q": address, "format": "json", "limit": 1}
+    try:
+        response = requests.get(url, headers=headers, params=params, timeout=5)
+        data = response.json()
+        if data:
+            return float(data[0]['lat']), float(data[0]['lon'])
+        # Retry with just the city/town if full address fails
+        parts = [p.strip() for p in address.split(',')]
+        if len(parts) > 1:
+            params['q'] = ", ".join(parts[-2:]) # Try last two parts (e.g. city, state)
+            response = requests.get(url, headers=headers, params=params, timeout=5)
+            data = response.json()
+            if data:
+                return float(data[0]['lat']), float(data[0]['lon'])
+            
+            # Try just the very last part (usually city or state)
+            params['q'] = parts[-1]
+            response = requests.get(url, headers=headers, params=params, timeout=5)
+            data = response.json()
+            if data:
+                return float(data[0]['lat']), float(data[0]['lon'])
+    except Exception as e:
+        print(f"OSM Geocode Error: {e}")
+    return None, None
+
 def get_distance_and_duration(origin, destination):
     """
     Get distance (in km) and duration (in minutes) between two locations using Google Maps Distance Matrix API.
@@ -21,22 +61,43 @@ def get_distance_and_duration(origin, destination):
         return (None, None)
     
     try:
-        result = gmaps.distance_matrix(
-            origins=[origin],
-            destinations=[destination],
-            mode='driving',
-            departure_time=datetime.now()
-        )
-        
-        if result['status'] == 'OK':
-            element = result['rows'][0]['elements'][0]
-            if element['status'] == 'OK':
-                distance_km = element['distance']['value'] / 1000  # Convert meters to km
-                duration_min = element['duration']['value'] / 60  # Convert seconds to minutes
-                return (round(distance_km, 1), round(duration_min, 0))
+        if gmaps:
+            result = gmaps.distance_matrix(
+                origins=[origin],
+                destinations=[destination],
+                mode='driving',
+                departure_time=datetime.now()
+            )
+            
+            if result['status'] == 'OK':
+                element = result['rows'][0]['elements'][0]
+                if element['status'] == 'OK':
+                    distance_km = element['distance']['value'] / 1000  # Convert meters to km
+                    duration_min = element['duration']['value'] / 60  # Convert seconds to minutes
+                    return (round(distance_km, 1), round(duration_min, 0))
     except Exception as e:
         print(f"--- Google Maps API Error: {str(e)} ---")
     
+    # --- FALLBACK: OSRM (Open Source Routing Machine) ---
+    import requests
+    print("--- Using OSRM Distance Fallback ---")
+    try:
+
+        lat1, lon1 = geocode_osm(origin)
+        lat2, lon2 = geocode_osm(destination)
+        
+        if lat1 and lon1 and lat2 and lon2:
+            osrm_url = f"http://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}?overview=false"
+            res = requests.get(osrm_url, timeout=5)
+            route_data = res.json()
+            if route_data.get('code') == 'Ok':
+                route = route_data['routes'][0]
+                distance_km = route['distance'] / 1000.0
+                duration_min = route['duration'] / 60.0
+                return round(distance_km, 1), round(duration_min, 0)
+    except Exception as e:
+        print(f"--- OSRM Fallback Error: {str(e)} ---")
+
     return (None, None)
 
 def get_route_details(origin, destination, waypoints=None):
@@ -252,14 +313,6 @@ Our team will assign the nearest driver shortly.
 </body>
 </html>"""
 
-    NotificationLog.objects.create(
-        booking=booking,
-        notification_type='EMAIL',
-        recipient=recipient,
-        message=plain_text,
-        status='SENT'
-    )
-
     try:
         from django.core.mail import EmailMultiAlternatives
         msg = EmailMultiAlternatives(subject, plain_text, settings.DEFAULT_FROM_EMAIL, [recipient])
@@ -306,6 +359,18 @@ Our team will assign the nearest driver shortly.
         print(f"--- ✅ REAL EMAIL sent to {recipient} ---")
     except Exception as e:
         print(f"--- ❌ EMAIL ERROR: {e} ---")
+
+    # Log AFTER email attempt so the DB write doesn't race with the booking transaction
+    try:
+        NotificationLog.objects.create(
+            booking=booking,
+            notification_type='EMAIL',
+            recipient=recipient,
+            message=plain_text,
+            status='SENT'
+        )
+    except Exception as e:
+        print(f"--- ❌ NotificationLog write error: {e} ---")
 
     print(f"--- EMAIL Notification logged for {booking.booking_id} ---")
 
@@ -382,21 +447,7 @@ def notify_status_change(booking):
 </body>
 </html>"""
 
-    # Log notification
-    NotificationLog.objects.create(
-        booking=booking,
-        notification_type='EMAIL',
-        recipient=booking.customer_email,
-        message=plain_msg,
-        status='SENT'
-    )
-    NotificationLog.objects.create(
-        booking=booking,
-        notification_type='WHATSAPP',
-        recipient=booking.mobile,
-        message=plain_msg,
-        status='SENT'
-    )
+    # Log notifications AFTER email attempt to avoid racing the booking transaction lock
 
     # Send real email
     try:
@@ -412,4 +463,22 @@ def notify_status_change(booking):
         print(f"--- ✅ STATUS EMAIL sent to {booking.customer_email} — {label} ---")
     except Exception as e:
         print(f"--- ❌ EMAIL ERROR: {e} ---")
+
+    try:
+        NotificationLog.objects.create(
+            booking=booking,
+            notification_type='EMAIL',
+            recipient=booking.customer_email,
+            message=plain_msg,
+            status='SENT'
+        )
+        NotificationLog.objects.create(
+            booking=booking,
+            notification_type='WHATSAPP',
+            recipient=booking.mobile,
+            message=plain_msg,
+            status='SENT'
+        )
+    except Exception as e:
+        print(f"--- ❌ NotificationLog write error: {e} ---")
 

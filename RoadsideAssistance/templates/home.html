@@ -96,9 +96,243 @@
     </div>
 </div>
 
+<style>
+/* ── Swiggy-style Location Button ───────────────── */
+.btn-location {
+    background: linear-gradient(135deg, #fff7e6 0%, #fff3cd 100%);
+    border: 2px solid #ffc107;
+    color: #333;
+    font-weight: 600;
+    border-radius: 12px;
+    padding: 12px 18px;
+    transition: all 0.25s ease;
+    position: relative;
+    overflow: hidden;
+}
+.btn-location:hover {
+    background: linear-gradient(135deg, #ffc107 0%, #ffca2c 100%);
+    color: #000;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(255,193,7,0.4);
+}
+.btn-location.detecting {
+    background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%);
+    border-color: #28a745;
+    color: #155724;
+    animation: loc-pulse 1.5s infinite;
+}
+.btn-location.success {
+    background: linear-gradient(135deg, #d4edda 0%, #c3e6cb 100%);
+    border-color: #28a745;
+    color: #155724;
+}
+@keyframes loc-pulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(40,167,69,0.4); }
+    50%      { box-shadow: 0 0 0 8px rgba(40,167,69,0); }
+}
+
+/* ── Location detected card ─────────────────────── */
+.location-card {
+    background: #fff;
+    border: 1.5px solid #28a745;
+    border-radius: 12px;
+    padding: 12px 14px;
+    box-shadow: 0 2px 12px rgba(40,167,69,0.12);
+    animation: slideIn 0.3s ease;
+}
+@keyframes slideIn {
+    from { opacity:0; transform:translateY(-8px); }
+    to   { opacity:1; transform:translateY(0); }
+}
+.location-pin-dot {
+    width: 12px;
+    height: 12px;
+    background: #28a745;
+    border-radius: 50%;
+    margin-top: 4px;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 4px rgba(40,167,69,0.2);
+    animation: pin-pulse 2s infinite;
+}
+@keyframes pin-pulse {
+    0%,100% { box-shadow: 0 0 0 4px rgba(40,167,69,0.2); }
+    50%      { box-shadow: 0 0 0 8px rgba(40,167,69,0.05); }
+}
+</style>
+
 <script>
     document.addEventListener('DOMContentLoaded', function () {
-        // Voice to Text functionality
+
+        // ── Swiggy-style Location Detection ───────────────────────────────────
+        const detectBtn      = document.getElementById('detect-location-btn');
+        const locBtnIcon     = document.getElementById('loc-btn-icon');
+        const locBtnText     = document.getElementById('loc-btn-text');
+        const detectedCard   = document.getElementById('location-detected-card');
+        const manualRow      = document.getElementById('location-manual-row');
+        const addrDisplay    = document.getElementById('location-address-display');
+        const coordsDisplay  = document.getElementById('location-coords-display');
+        const changeBtn      = document.getElementById('change-location-btn');
+        const locStatus      = document.getElementById('location-status');
+        const locationInput  = document.getElementById('location');
+        const latInput       = document.getElementById('customer_lat');
+        const lngInput       = document.getElementById('customer_lng');
+
+        function setStatus(msg, type='info') {
+            const colors = {info:'text-muted', success:'text-success', error:'text-danger', warn:'text-warning'};
+            locStatus.className = 'mt-1 small ' + (colors[type] || 'text-muted');
+            locStatus.innerHTML = msg;
+        }
+
+        function showDetectedCard(address, lat, lng) {
+            addrDisplay.textContent = address;
+            coordsDisplay.textContent = `📌 ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+            detectedCard.classList.remove('d-none');
+            manualRow.classList.add('d-none');
+            detectBtn.classList.remove('detecting');
+            detectBtn.classList.add('success');
+            locBtnIcon.innerHTML = '<i class="fas fa-check-circle me-2"></i>';
+            locBtnText.textContent = 'Location Detected!';
+            setStatus('<i class="fas fa-check-circle text-success me-1"></i> Live location captured successfully.', 'success');
+        }
+
+        function reverseGeocode(lat, lng) {
+            setStatus('<i class="fas fa-spinner fa-spin me-1"></i> Fetching your address…');
+            // Free OpenStreetMap Nominatim — no API key needed
+            const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`;
+            fetch(url, { headers: { 'Accept-Language': 'en' } })
+                .then(r => r.json())
+                .then(data => {
+                    const addr = data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+                    // Build a concise address (road + suburb + city + state)
+                    const a = data.address || {};
+                    const short = [
+                        a.road || a.pedestrian || a.footway,
+                        a.suburb || a.neighbourhood || a.village || a.town,
+                        a.city || a.district || a.county,
+                        a.state
+                    ].filter(Boolean).join(', ');
+                    const finalAddr = short || addr;
+                    locationInput.value = finalAddr;
+                    latInput.value = lat;
+                    lngInput.value = lng;
+                    showDetectedCard(finalAddr, lat, lng);
+                })
+                .catch(() => {
+                    // Fallback: just use raw coords
+                    const fallback = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+                    locationInput.value = fallback;
+                    latInput.value = lat;
+                    lngInput.value = lng;
+                    showDetectedCard(fallback, lat, lng);
+                });
+        }
+
+        function showPermissionBlockedGuide() {
+            detectBtn.classList.remove('detecting');
+            locBtnIcon.innerHTML = '<i class="fas fa-lock me-2"></i>';
+            locBtnText.textContent = 'Location Blocked — Click to Fix';
+            manualRow.classList.remove('d-none');
+            document.getElementById('location-permission-guide').classList.remove('d-none');
+            setStatus('');
+        }
+
+        detectBtn.addEventListener('click', function () {
+            if (!navigator.geolocation) {
+                setStatus('⚠️ GPS not supported by your browser. Please type your location manually.', 'error');
+                manualRow.classList.remove('d-none');
+                return;
+            }
+
+            // Hide guide if retrying
+            document.getElementById('location-permission-guide').classList.add('d-none');
+
+            // Check permission state before requesting (Permissions API)
+            if (navigator.permissions) {
+                navigator.permissions.query({ name: 'geolocation' }).then(function(result) {
+                    if (result.state === 'denied') {
+                        showPermissionBlockedGuide();
+                        return;
+                    }
+                    requestLocation();
+                });
+            } else {
+                requestLocation();
+            }
+        });
+
+        function requestLocation() {
+            // Show spinner
+            detectBtn.classList.add('detecting');
+            detectBtn.classList.remove('success');
+            locBtnIcon.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>';
+            locBtnText.textContent = 'Detecting your location…';
+            setStatus('<i class="fas fa-location-dot me-1"></i> Requesting GPS access… <small>(Allow location when prompted)</small>', 'info');
+
+            navigator.geolocation.getCurrentPosition(
+                function(pos) {
+                    document.getElementById('location-permission-guide').classList.add('d-none');
+                    const lat = pos.coords.latitude;
+                    const lng = pos.coords.longitude;
+                    reverseGeocode(lat, lng);
+                },
+                function(err) {
+                    detectBtn.classList.remove('detecting');
+                    locBtnIcon.innerHTML = '<i class="fas fa-location-crosshairs me-2"></i>';
+                    locBtnText.textContent = 'Try Again';
+                    if (err.code === 1) {
+                        showPermissionBlockedGuide();
+                    } else if (err.code === 2) {
+                        setStatus('📡 Unable to determine your position. Please type your location below.', 'error');
+                        manualRow.classList.remove('d-none');
+                    } else if (err.code === 3) {
+                        setStatus('⏱️ Location request timed out. Check your signal and try again.', 'error');
+                        manualRow.classList.remove('d-none');
+                    }
+                },
+                { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+            );
+        }
+
+        // "Change" button — revert to manual input
+        changeBtn.addEventListener('click', function () {
+            detectedCard.classList.add('d-none');
+            manualRow.classList.remove('d-none');
+            detectBtn.classList.remove('success');
+            locBtnIcon.innerHTML = '<i class="fas fa-location-crosshairs me-2"></i>';
+            locBtnText.textContent = 'Detect My Current Location';
+            locationInput.value = '';
+            latInput.value = '';
+            lngInput.value = '';
+            setStatus('');
+            locationInput.focus();
+        });
+
+        // Check permission state on load — show guide immediately if blocked
+        if (!navigator.geolocation) {
+            manualRow.classList.remove('d-none');
+            setStatus('⚠️ GPS not supported by your browser. Please type your location.', 'error');
+        } else if (navigator.permissions) {
+            navigator.permissions.query({ name: 'geolocation' }).then(function(result) {
+                if (result.state === 'denied') {
+                    // Permission is already blocked — show fix guide immediately
+                    showPermissionBlockedGuide();
+                } else if (result.state === 'granted') {
+                    // Already allowed — auto-detect silently
+                    setTimeout(() => requestLocation(), 400);
+                }
+                // 'prompt' state: wait for user to click the button
+                result.onchange = function() {
+                    if (result.state === 'granted') {
+                        document.getElementById('location-permission-guide').classList.add('d-none');
+                        requestLocation();
+                    } else if (result.state === 'denied') {
+                        showPermissionBlockedGuide();
+                    }
+                };
+            });
+        }
+
+        // ── Voice to Text functionality ───────────────────────────────────────
         const voiceBtns = document.querySelectorAll('.voice-btn');
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -121,9 +355,13 @@
                         this.innerHTML = '<i class="fas fa-microphone"></i>';
                     };
 
-                    recognition.onerror = () => {
+                    recognition.onerror = (event) => {
                         this.innerHTML = '<i class="fas fa-microphone"></i>';
-                        alert('Voice recognition error. Please try again.');
+                        if (event.error === 'not-allowed') {
+                            alert('Microphone access was denied. Please click the microphone icon in your address bar and allow access.');
+                        } else {
+                            alert('Voice recognition error: ' + event.error + '. Please try again.');
+                        }
                     };
 
                     recognition.onend = () => {
@@ -225,6 +463,65 @@
         chatInput.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') chatSend.click();
         });
+
+        // ── Vehicle Brand / Model Dependent Dropdown ─────────────────────────
+        const vehicleModels = {
+            'Maruti Suzuki': ['Swift', 'Baleno', 'WagonR', 'Alto', 'Dzire', 'Ertiga', 'Brezza', 'Other'],
+            'Hyundai': ['Creta', 'i20', 'Venue', 'Grand i10', 'Verna', 'Other'],
+            'Tata': ['Nexon', 'Punch', 'Tiago', 'Altroz', 'Harrier', 'Safari', 'Other'],
+            'Mahindra': ['Scorpio', 'Thar', 'XUV700', 'Bolero', 'XUV300', 'Other'],
+            'Toyota': ['Innova', 'Fortuner', 'Glanza', 'Urban Cruiser', 'Other'],
+            'Honda': ['City', 'Amaze', 'Elevate', 'Other'],
+            'Other': ['Other']
+        };
+
+        const brandSelect = document.getElementById('vehicle_brand');
+        const modelSelect = document.getElementById('vehicle_model');
+
+        if (brandSelect && modelSelect) {
+            brandSelect.addEventListener('change', function() {
+                const brand = this.value;
+                modelSelect.innerHTML = '<option value="" selected disabled>Select Model...</option>';
+                
+                if (brand && vehicleModels[brand]) {
+                    vehicleModels[brand].forEach(model => {
+                        const option = document.createElement('option');
+                        option.value = model;
+                        option.textContent = model;
+                        modelSelect.appendChild(option);
+                    });
+                    modelSelect.disabled = false;
+                } else {
+                    modelSelect.disabled = true;
+                }
+            });
+        }
+
+        // ── Destination Logic ────────────────────────────────────────────────
+        const destPreset = document.getElementById('destination_preset');
+        const destCustomRow = document.getElementById('destination-custom-row');
+        const destCustom = document.getElementById('destination_custom');
+        const finalDest = document.getElementById('final_destination');
+
+        if (destPreset) {
+            destPreset.addEventListener('change', function() {
+                if (this.value === 'other') {
+                    destCustomRow.classList.remove('d-none');
+                    destCustom.required = true;
+                    finalDest.value = destCustom.value;
+                } else {
+                    destCustomRow.classList.add('d-none');
+                    destCustom.required = false;
+                    finalDest.value = this.value;
+                }
+            });
+            
+            destCustom.addEventListener('input', function() {
+                if (destPreset.value === 'other') {
+                    finalDest.value = this.value;
+                }
+            });
+        }
     });
 </script>
 {% endblock %}
@@ -237,7 +534,7 @@
                 <h4 class="mb-0 fw-bold text-center">Submit Breakdown Request</h4>
             </div>
             <div class="card-body p-4">
-                <form method="POST" action="{% url 'home' %}">
+                <form method="POST" action="{% url 'home' %}" enctype="multipart/form-data">
                     {% csrf_token %}
                     <div class="row g-3">
                         <div class="col-md-6">
@@ -255,21 +552,126 @@
                             <input type="tel" class="form-control" id="mobile" name="mobile" required
                                 placeholder="9876543210">
                         </div>
-                        <div class="col-12">
-                            <label for="vehicle_details" class="form-label">Vehicle Details</label>
-                            <textarea class="form-control" id="vehicle_details" name="vehicle_details" rows="2" required
-                                placeholder="Make, Model, Color, Plate Number"></textarea>
+                        <div class="col-md-6">
+                            <label for="vehicle_brand" class="form-label">Vehicle Brand</label>
+                            <select class="form-select" id="vehicle_brand" name="vehicle_brand" required>
+                                <option value="" selected disabled>Select Brand...</option>
+                                <option value="Maruti Suzuki">Maruti Suzuki</option>
+                                <option value="Hyundai">Hyundai</option>
+                                <option value="Tata">Tata</option>
+                                <option value="Mahindra">Mahindra</option>
+                                <option value="Toyota">Toyota</option>
+                                <option value="Honda">Honda</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="vehicle_model" class="form-label">Vehicle Model</label>
+                            <select class="form-select" id="vehicle_model" name="vehicle_model" required disabled>
+                                <option value="" selected disabled>Select Model...</option>
+                            </select>
                         </div>
                         <div class="col-12">
-                            <label for="location" class="form-label">Location</label>
-                            <div class="input-group">
-                                <input type="text" class="form-control" id="location" name="location" required
-                                    placeholder="Street address or landmark">
-                                <button class="btn btn-outline-secondary voice-btn" type="button"
-                                    data-target="location">
+                            <label for="breakdown_image" class="form-label fw-semibold">📸 Upload Breakdown Picture <span class="badge bg-danger ms-1">AI Verified</span></label>
+                            <input type="file" class="form-control" id="breakdown_image" name="breakdown_image" accept="image/*" required>
+                            <div class="form-text text-muted mt-1">
+                                <i class="fas fa-info-circle text-primary me-1"></i>
+                                <strong>Upload a real photo taken at the breakdown scene.</strong>
+                                The image must show visible evidence of a breakdown —
+                                e.g., flat/blown tyre, open bonnet, smoke, body damage, or your vehicle stuck on the roadside.
+                                <span class="text-danger fw-semibold">
+                                    ⚠️ Stock photos, internet images, or pictures of undamaged cars will be rejected.
+                                </span>
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label for="location" class="form-label fw-semibold">📍 Your Location</label>
+
+                            <!-- Swiggy-style Detect Location Button -->
+                            <button type="button" id="detect-location-btn" class="btn btn-location w-100 mb-2">
+                                <span id="loc-btn-icon"><i class="fas fa-location-crosshairs me-2"></i></span>
+                                <span id="loc-btn-text">Detect My Current Location</span>
+                            </button>
+
+                            <!-- Address display card (shown after detection) -->
+                            <div id="location-detected-card" class="d-none location-card mb-2">
+                                <div class="d-flex align-items-start gap-2">
+                                    <span class="location-pin-dot"></span>
+                                    <div class="flex-grow-1">
+                                        <div id="location-address-display" class="fw-semibold text-dark small"></div>
+                                        <div id="location-coords-display" class="text-muted" style="font-size:11px;"></div>
+                                    </div>
+                                    <button type="button" id="change-location-btn" class="btn btn-sm btn-link text-warning p-0 fw-bold" style="font-size:12px;">Change</button>
+                                </div>
+                            </div>
+
+                            <!-- Manual input (shown when typing manually or after Change) -->
+                            <div id="location-manual-row" class="input-group d-none">
+                                <span class="input-group-text bg-white border-end-0">
+                                    <i class="fas fa-map-marker-alt text-danger"></i>
+                                </span>
+                                <input type="text" class="form-control border-start-0" id="location" name="location"
+                                    placeholder="e.g. Dharwad Bus Stand, Kittur, NH48" autocomplete="off">
+                                <button class="btn btn-outline-secondary voice-btn" type="button" data-target="location" title="Voice input">
                                     <i class="fas fa-microphone"></i>
                                 </button>
                             </div>
+
+                            <!-- Hidden fields carry GPS coords to backend -->
+                            <input type="hidden" id="customer_lat" name="customer_lat">
+                            <input type="hidden" id="customer_lng" name="customer_lng">
+
+                            <!-- Status message -->
+                            <div id="location-status" class="mt-1 small"></div>
+
+                            <!-- Permission blocked fix guide (hidden by default) -->
+                            <div id="location-permission-guide" class="d-none mt-2 p-3 rounded border border-warning bg-warning bg-opacity-10">
+                                <p class="fw-bold text-dark mb-2">
+                                    <i class="fas fa-lock text-warning me-2"></i>
+                                    Browser has blocked location access. Fix it in 3 steps:
+                                </p>
+                                <ol class="mb-2 small text-dark ps-3">
+                                    <li class="mb-1">
+                                        Click the <strong>🔒 lock icon</strong> (or <strong>ℹ️ info icon</strong>) in your browser's address bar
+                                    </li>
+                                    <li class="mb-1">
+                                        Find <strong>"Location"</strong> and change it from <span class="badge bg-danger">Block</span> to <span class="badge bg-success">Allow</span>
+                                        <em>(or click "Reset permission")</em>
+                                    </li>
+                                    <li>
+                                        <strong>Refresh this page</strong> and click "Detect My Current Location" again
+                                    </li>
+                                </ol>
+                                <div class="text-muted small border-top pt-2 mt-1">
+                                    <i class="fas fa-keyboard me-1"></i>
+                                    <strong>OR</strong> just type your location in the text box below.
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <label for="destination_preset" class="form-label fw-semibold">🏁 Drop-off Destination</label>
+                            <select class="form-select mb-2" id="destination_preset" name="destination_preset" required>
+                                <option value="" selected disabled>Select Destination Hub...</option>
+                                <option value="Hubli, Karnataka, India">Hubli Service Hub</option>
+                                <option value="Dharwad New Bus Stand, Karnataka, India">Dharwad Service Hub</option>
+                                <option value="Nugikeri, Karnataka, India">Nugikeri Service Hub</option>
+                                <option value="Kittur, Karnataka, India">Kittur Service Hub</option>
+                                <option value="Belagavi, Karnataka, India">Belagavi Service Hub</option>
+                                <option value="other">Other (Custom Location)</option>
+                            </select>
+                            
+                            <div id="destination-custom-row" class="input-group d-none">
+                                <span class="input-group-text bg-white border-end-0">
+                                    <i class="fas fa-map-pin text-primary"></i>
+                                </span>
+                                <input type="text" class="form-control border-start-0" id="destination_custom" name="destination_custom"
+                                    placeholder="Enter your custom destination..." autocomplete="off">
+                                <button class="btn btn-outline-secondary voice-btn" type="button" data-target="destination_custom" title="Voice input">
+                                    <i class="fas fa-microphone"></i>
+                                </button>
+                            </div>
+                            <!-- Hidden field to send final destination -->
+                            <input type="hidden" id="final_destination" name="final_destination">
                         </div>
                         <div class="col-12">
                             <label for="problem_description" class="form-label">Problem Description</label>

@@ -81,6 +81,10 @@ DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': BASE_DIR / 'db.sqlite3',
+        'OPTIONS': {
+            'timeout': 30,  # Wait up to 30s for lock to release (fixes "database is locked")
+        },
+        'CONN_MAX_AGE': 0,  # Don't reuse connections — prevents stale lock issues
     }
 }
 
@@ -163,3 +167,6 @@ ADMIN_EMAIL = EMAIL_HOST_USER   # Admin receives new booking alerts
 
 # Google Maps API Configuration
 GOOGLE_MAPS_API_KEY = 'YOUR_GOOGLE_MAPS_API_KEY_HERE'
+
+# Gemini AI API Configuration for Breakdown Image Verification
+GEMINI_API_KEY = 'YOUR_GEMINI_API_KEY'

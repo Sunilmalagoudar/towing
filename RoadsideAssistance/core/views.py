@@ -1,12 +1,13 @@
 import csv
 import json
 import math
+from django.db import transaction
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.http import HttpResponse, JsonResponse, FileResponse
 from django.views.decorators.csrf import csrf_exempt
-from .models import Booking, Driver, NotificationLog
-from .services import get_distance_and_duration, get_route_hubli_to_belagavi, send_booking_notification
+from .models import Booking, Driver, NotificationLog, ContactMessage
+from .services import get_distance_and_duration, send_booking_notification
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import authenticate, login, logout
@@ -17,6 +18,67 @@ from django.core.mail import send_mail
 from django.conf import settings
 from django.utils import timezone
 from datetime import timedelta
+import google.generativeai as genai
+from PIL import Image
+
+def verify_image_genai(image_file):
+    """
+    Verifies if the uploaded image is a genuine vehicle breakdown photo using Gemini AI.
+    Returns (is_valid: bool, reason: str).
+    - is_valid=True  -> genuine photo, allow the booking.
+    - is_valid=False -> clearly fake/stock image, block the booking.
+    """
+    api_key = getattr(settings, 'GEMINI_API_KEY', None)
+    if not api_key or api_key == 'YOUR_GEMINI_API_KEY':
+        # No API Key configured: skip verification and allow all uploads.
+        # Set GEMINI_API_KEY in settings.py to enable strict AI checking.
+        print("DEBUG: Gemini API Key not configured -- skipping AI check, allowing upload.")
+        return True, "no_api_key_skipped"
+
+    try:
+        genai.configure(api_key=api_key)
+        model = genai.GenerativeModel('gemini-1.5-flash')
+        img = Image.open(image_file)
+
+        prompt = (
+            "You are a fraud-detection AI for a roadside assistance booking app. "
+            "Decide if this is a REAL photo taken by a driver at a breakdown or roadside incident scene.\n\n"
+            "ACCEPT ('YES') if the photo shows ANY of the following:\n"
+            "  - A vehicle stopped/parked on the roadside, a dirt road, or off the road.\n"
+            "  - A vehicle with visible damage: flat/blown tyre, dented body, cracked windscreen, "
+            "open bonnet/hood, smoke, leaking fluid, or parts visibly broken.\n"
+            "  - A vehicle with a person standing next to it on a road or outdoor setting.\n"
+            "  - A vehicle that appears stranded, tilted, or stuck.\n"
+            "  - Any candid, natural photo of a vehicle taken outdoors (road, field, parking lot, "
+            "dirt track) even if damage is not dramatic.\n"
+            "  - A photo taken with a mobile phone camera showing natural light or real-world "
+            "surroundings (trees, poles, other vehicles, dust, buildings).\n\n"
+            "REJECT ('NO') ONLY if it is CLEARLY one of these:\n"
+            "  - A professional studio/showroom photo with white or gradient background.\n"
+            "  - A branded marketing or advertisement image of a new clean car.\n"
+            "  - A photo obviously downloaded from the internet "
+            "(perfect centred composition, no real background, watermarks).\n"
+            "  - The image contains no vehicle at all.\n"
+            "  - An AI-generated or illustrated/cartoon image.\n\n"
+            "When in doubt, choose YES. Only reject if you are VERY CERTAIN it is a fake or stock image.\n"
+            "Respond with ONLY one word: 'YES' or 'NO'."
+        )
+
+
+        response = model.generate_content([prompt, img])
+        text = response.text.strip().upper()
+        print(f"DEBUG: Gemini AI response: {text}")
+
+        if 'YES' in text:
+            return True, "verified"
+        else:
+            return False, "not_breakdown"
+
+    except Exception as e:
+        print(f"DEBUG: GenAI Error during image verification: {e}")
+        # On API error, allow the upload so genuine users are not blocked
+        return True, "api_error_allowed"
+
 
 # ── Service Stations on Hubli–Belagavi NH48 corridor ─────────────────────────
 SERVICE_STATIONS = {
@@ -68,9 +130,32 @@ def home(request):
         customer_name = request.POST.get('customer_name')
         customer_email = request.POST.get('customer_email')
         mobile = request.POST.get('mobile')
-        vehicle_details = request.POST.get('vehicle_details')
+        vehicle_brand = request.POST.get('vehicle_brand')
+        vehicle_model = request.POST.get('vehicle_model')
+        vehicle_details = f"{vehicle_brand} {vehicle_model}"
+        breakdown_image = request.FILES.get('breakdown_image')
         location = request.POST.get('location')
         problem_description = request.POST.get('problem_description')
+
+        # ── AI Image Verification ───────────────────────────────────────────────
+        is_genuine = True
+        if breakdown_image:
+            breakdown_image.seek(0)
+            is_genuine, rejection_reason = verify_image_genai(breakdown_image)
+            breakdown_image.seek(0)  # Reset pointer before saving
+
+            if not is_genuine:
+                # Only reaches here when Gemini is configured AND says 'NO'
+                messages.error(
+                    request,
+                    "🚫 Invalid Image: The photo you uploaded appears to be a stock or "
+                    "internet image of a car — not a real breakdown scene. "
+                    "Please take a genuine photo of your broken-down vehicle "
+                    "(e.g., showing a flat tyre, open bonnet, smoke, damage, or the vehicle stopped on roadside) "
+                    "and upload that."
+                )
+                return render(request, 'home.html')
+        # ────────────────────────────────────────────────────────────────────────
 
         # ── Service Area Check: Hubli → Belagavi (NH48) corridor only ──────────
         # All towns/keywords on or near the Hubli–Belagavi route
@@ -95,8 +180,24 @@ def home(request):
             return render(request, 'home.html')
         # ────────────────────────────────────────────────────────────────────────
 
-        origin = "Hubli, Karnataka, India"
-        distance, duration = get_distance_and_duration(origin, location)
+        # ── Customer GPS coords (from Swiggy-style detect button) ──────────────
+        try:
+            customer_lat = float(request.POST.get('customer_lat') or 0) or None
+            customer_lng = float(request.POST.get('customer_lng') or 0) or None
+        except (ValueError, TypeError):
+            customer_lat = customer_lng = None
+            
+        destination = request.POST.get('final_destination')
+        if not destination:
+            destination = "Hubli, Karnataka, India"
+
+        # If live GPS coords exist, use them as origin, else use text location
+        if customer_lat and customer_lng:
+            origin = f"{customer_lat},{customer_lng}"
+        else:
+            origin = location
+            
+        distance, duration = get_distance_and_duration(origin, destination)
         
         if distance is None:
             import random
@@ -104,35 +205,41 @@ def home(request):
         
         total_price = distance * 70
 
-        # Auto-assign an active driver
-        assigned_driver = Driver.objects.filter(is_active=True).first()
-        status = 'ASSIGNED' if assigned_driver else 'PENDING'
-
-        # ── Find nearest service station ───────────────────────────────────────
-        nearest_station, station_distance = find_nearest_station(location)
+        # Fallback: keyword-based approximation if GPS not provided
+        if not customer_lat or not customer_lng:
+            customer_lat, customer_lng = _get_approx_coords(location)
         # ──────────────────────────────────────────────────────────────────────
 
-        booking = Booking.objects.create(
-            customer_name=customer_name,
-            customer_email=customer_email,
-            mobile=mobile,
-            vehicle_details=vehicle_details,
-            location=location,
-            problem_description=problem_description,
-            distance=distance,
-            total_price=total_price,
-            assigned_driver=assigned_driver,
-            status=status,
-            nearest_station=nearest_station,
-            station_distance=station_distance,
-        )
-        print(f"DEBUG: Created booking {booking.booking_id} — nearest station: {nearest_station} ({station_distance} km)")
+        with transaction.atomic():
+            # Auto-assign an active driver
+            assigned_driver = Driver.objects.filter(is_active=True).first()
+            status = 'ASSIGNED' if assigned_driver else 'PENDING'
+
+            booking = Booking.objects.create(
+                customer_name=customer_name,
+                customer_email=customer_email,
+                mobile=mobile,
+                vehicle_brand=vehicle_brand,
+                vehicle_model=vehicle_model,
+                vehicle_details=vehicle_details,
+                breakdown_image=breakdown_image,
+                is_genuine_breakdown=is_genuine,
+                location=location,
+                destination=destination,
+                problem_description=problem_description,
+                distance=distance,
+                total_price=total_price,
+                assigned_driver=assigned_driver,
+                status=status,
+                customer_lat=customer_lat,
+                customer_lng=customer_lng,
+            )
+        print(f"DEBUG: Created booking {booking.booking_id} — distance: {distance} km")
 
         # Email is triggered automatically by Booking.save() in models.py
         messages.success(
             request,
             f"Your request has been submitted! Booking ID: {booking.booking_id}. "
-            f"Nearest service hub: {nearest_station} ({station_distance} km away). "
             f"A confirmation email has been sent to {customer_email}."
         )
         return redirect(f"{reverse('track_status')}?booking_id={booking.booking_id}")
@@ -142,20 +249,36 @@ def home(request):
 def track_status(request):
     booking_id = request.GET.get('booking_id')
     booking = None
-    station_info = None
+    origin_lat = origin_lng = dest_lat = dest_lng = None
     if booking_id:
         try:
             booking = Booking.objects.get(booking_id=booking_id)
-            # Pass station coordinates to template for the map
-            if booking.nearest_station and booking.nearest_station in SERVICE_STATIONS:
-                station_info = SERVICE_STATIONS[booking.nearest_station]
+            # We don't need nearest_station logic anymore for tracking
+            
+            # Get coordinates for the tracking map fallback
+            from .services import geocode_osm
+            
+            if booking.customer_lat and booking.customer_lng:
+                origin_lat, origin_lng = booking.customer_lat, booking.customer_lng
+            else:
+                lat, lng = geocode_osm(booking.location)
+                if lat and lng:
+                    origin_lat, origin_lng = lat, lng
+                    
+            lat, lng = geocode_osm(booking.destination or "Hubli, Karnataka")
+            if lat and lng:
+                dest_lat, dest_lng = lat, lng
+                
         except Booking.DoesNotExist:
             pass
 
     context = {
         'booking': booking,
         'booking_id': booking_id,
-        'station_info': station_info,
+        'origin_lat': origin_lat or 15.3647,
+        'origin_lng': origin_lng or 75.1240,
+        'dest_lat': dest_lat or 15.3647,
+        'dest_lng': dest_lng or 75.1240,
         'google_maps_api_key': settings.GOOGLE_MAPS_API_KEY,
         'all_stations_json': json.dumps([
             {'name': n, **v} for n, v in SERVICE_STATIONS.items()
@@ -188,10 +311,9 @@ def api_track_status(request, booking_id):
             driver_vehicle = d.vehicle_number
             driver_mobile = d.mobile
 
-            # Customer location: use hardcoded Hubli as fallback customer coords
-            # (In a real app, store customer lat/lng in Booking model)
-            CUSTOMER_LAT = 15.4589   # Dharwad – placeholder
-            CUSTOMER_LNG = 75.0078
+            # Customer location: use real GPS coords stored at booking time
+            CUSTOMER_LAT = booking.customer_lat or 15.4589
+            CUSTOMER_LNG = booking.customer_lng or 75.0078
             dist_km = _haversine_km(driver_lat, driver_lng, CUSTOMER_LAT, CUSTOMER_LNG)
             # Avg speed 40 km/h
             eta_minutes = round((dist_km / 40) * 60, 1) if booking.status in ['ACCEPTED', 'ON_THE_WAY'] else None
@@ -320,52 +442,6 @@ def submit_rating(request, booking_id):
             booking.save()
             messages.success(request, "Thank you for your rating!")
     return redirect('track_status')
-
-def get_route(request):
-    """
-    Route Planner: Hubli → Belagavi (NH48 corridor only).
-    Validates intermediate stations server-side, then lets
-    the Google Maps JS API render the live map + directions.
-    """
-    # All valid towns/areas on the Hubli–Belagavi NH48 corridor
-    CORRIDOR_STATIONS = [
-        'nugikeri', 'hubli', 'hubballi', 'dharwad', 'dharward',
-        'kittur', 'belgaum', 'belagavi', 'belgum',
-        'alnavar', 'londa', 'khanapur', 'gokak', 'ramdurg',
-        'saundatti', 'bailhongal', 'munavalli', 'shiggaon',
-        'kalaghatgi', 'kalghatgi', 'navalgund', 'annigeri',
-        'kundgol', 'haveri',
-    ]
-
-    stations = []
-    stations_input = ''
-
-    if request.method == 'POST':
-        stations_input = request.POST.get('stations', '')
-        stations = [s.strip() for s in stations_input.split(',') if s.strip()]
-
-        # ── Validate each station is on the corridor ──────────────────────────
-        out_of_area = [
-            s for s in stations
-            if not any(area in s.lower() for area in CORRIDOR_STATIONS)
-        ]
-        if out_of_area:
-            messages.warning(
-                request,
-                f"⚠️ We currently provide route planning only on the Hubli–Belagavi (NH48) corridor. "
-                f"'{', '.join(out_of_area)}' is outside our service area. "
-                f"We will reach out to you soon as we expand!"
-            )
-            return redirect('get_route')
-        # ──────────────────────────────────────────────────────────────────────
-
-    context = {
-        'stations_json': json.dumps(stations),   # JSON array for JS
-        'stations_input': stations_input,
-        'google_maps_api_key': settings.GOOGLE_MAPS_API_KEY,
-    }
-    return render(request, 'route.html', context)
-
 
 
 @staff_member_required
@@ -552,6 +628,9 @@ def contact_team(request):
 
         try:
             from django.core.mail import EmailMultiAlternatives
+
+            # Save the message to the database
+            ContactMessage.objects.create(name=name, email=email, message=message)
 
             # ── 1. Notify the admin ──────────────────────────────────────────
             send_mail(
