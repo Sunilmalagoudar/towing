@@ -210,30 +210,29 @@ def home(request):
             customer_lat, customer_lng = _get_approx_coords(location)
         # ──────────────────────────────────────────────────────────────────────
 
-        with transaction.atomic():
-            # Auto-assign an active driver
-            assigned_driver = Driver.objects.filter(is_active=True).first()
-            status = 'ASSIGNED' if assigned_driver else 'PENDING'
+        # Auto-assign an active driver
+        assigned_driver = Driver.objects.filter(is_active=True).first()
+        status = 'ASSIGNED' if assigned_driver else 'PENDING'
 
-            booking = Booking.objects.create(
-                customer_name=customer_name,
-                customer_email=customer_email,
-                mobile=mobile,
-                vehicle_brand=vehicle_brand,
-                vehicle_model=vehicle_model,
-                vehicle_details=vehicle_details,
-                breakdown_image=breakdown_image,
-                is_genuine_breakdown=is_genuine,
-                location=location,
-                destination=destination,
-                problem_description=problem_description,
-                distance=distance,
-                total_price=total_price,
-                assigned_driver=assigned_driver,
-                status=status,
-                customer_lat=customer_lat,
-                customer_lng=customer_lng,
-            )
+        booking = Booking.objects.create(
+            customer_name=customer_name,
+            customer_email=customer_email,
+            mobile=mobile,
+            vehicle_brand=vehicle_brand,
+            vehicle_model=vehicle_model,
+            vehicle_details=vehicle_details,
+            breakdown_image=breakdown_image,
+            is_genuine_breakdown=is_genuine,
+            location=location,
+            destination=destination,
+            problem_description=problem_description,
+            distance=distance,
+            total_price=total_price,
+            assigned_driver=assigned_driver,
+            status=status,
+            customer_lat=customer_lat,
+            customer_lng=customer_lng,
+        )
         print(f"DEBUG: Created booking {booking.booking_id} — distance: {distance} km")
 
         # Email is triggered automatically by Booking.save() in models.py
