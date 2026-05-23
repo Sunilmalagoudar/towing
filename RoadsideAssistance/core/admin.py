@@ -1,15 +1,17 @@
 from django.contrib import admin
-from .models import Driver, Booking, NotificationLog
+from .models import Driver, ServiceMan, Booking, NotificationLog
 
 @admin.register(Driver)
 class DriverAdmin(admin.ModelAdmin):
-    list_display = ('get_name', 'mobile', 'vehicle_number', 'is_active')
+    list_display = ('name', 'mobile', 'vehicle_number', 'is_active')
     list_filter = ('is_active',)
-    search_fields = ('user__first_name', 'user__last_name', 'mobile', 'vehicle_number')
+    search_fields = ('name', 'user__first_name', 'user__last_name', 'mobile', 'vehicle_number')
 
-    def get_name(self, obj):
-        return obj.user.get_full_name()
-    get_name.short_description = 'Name'
+@admin.register(ServiceMan)
+class ServiceManAdmin(admin.ModelAdmin):
+    list_display = ('name', 'mobile', 'specialization', 'is_active')
+    list_filter = ('is_active',)
+    search_fields = ('name', 'user__first_name', 'user__last_name', 'mobile', 'specialization')
 
 @admin.register(Booking)
 class BookingAdmin(admin.ModelAdmin):

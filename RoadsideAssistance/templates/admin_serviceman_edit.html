@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+
+{% block title %}Edit Service Man {{ serviceman.user.get_full_name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-header bg-dark text-white py-3">
+                <h4 class="mb-0 text-center">Edit Service Man: {{ serviceman.user.username }}</h4>
+            </div>
+            <div class="card-body p-4">
+                <form method="POST">
+                    {% csrf_token %}
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="first_name" class="form-label">First Name</label>
+                            <input type="text" class="form-control" id="first_name" name="first_name" value="{{ serviceman.user.first_name }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="last_name" class="form-label">Last Name</label>
+                            <input type="text" class="form-control" id="last_name" name="last_name" value="{{ serviceman.user.last_name }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="email" class="form-label">Email</label>
+                            <input type="email" class="form-control" id="email" name="email" value="{{ serviceman.user.email }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="mobile" class="form-label">Mobile Number</label>
+                            <input type="tel" class="form-control" id="mobile" name="mobile" value="{{ serviceman.mobile }}" required>
+                        </div>
+                        <div class="col-md-12">
+                            <label for="specialization" class="form-label">Specialization</label>
+                            <input type="text" class="form-control" id="specialization" name="specialization" value="{{ serviceman.specialization }}" required>
+                        </div>
+                        <div class="col-md-12">
+                            <div class="form-check form-switch mt-2">
+                                <input class="form-check-input" type="checkbox" id="is_active" name="is_active" {% if serviceman.is_active %}checked{% endif %}>
+                                <label class="form-check-label fw-bold" for="is_active">Service Man is Active and Available</label>
+                            </div>
+                        </div>
+                        <div class="col-12 text-center mt-4">
+                            <button type="submit" class="btn btn-warning btn-lg px-5 fw-bold text-dark">Update Service Man</button>
+                            <a href="{% url 'admin_serviceman_list' %}" class="btn btn-outline-secondary btn-lg px-4 ms-2">Cancel</a>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

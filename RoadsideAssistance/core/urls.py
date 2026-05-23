@@ -15,6 +15,12 @@ urlpatterns = [
     path('admin-driver-reg/', views.admin_driver_registration, name='admin_driver_registration'),
     path('admin-driver-edit/<int:driver_id>/', views.admin_driver_edit, name='admin_driver_edit'),
     path('admin-driver-delete/<int:driver_id>/', views.admin_driver_delete, name='admin_driver_delete'),
+    
+    path('admin-serviceman-list/', views.admin_serviceman_list, name='admin_serviceman_list'),
+    path('admin-serviceman-reg/', views.admin_serviceman_registration, name='admin_serviceman_registration'),
+    path('admin-serviceman-edit/<int:serviceman_id>/', views.admin_serviceman_edit, name='admin_serviceman_edit'),
+    path('admin-serviceman-delete/<int:serviceman_id>/', views.admin_serviceman_delete, name='admin_serviceman_delete'),
+
     path('api/track/<str:booking_id>/', views.api_track_status, name='api_track_status'),
     path('api/driver/update-location/', views.api_update_driver_location, name='api_update_driver_location'),
     path('api/booking/create/', views.api_create_booking, name='api_create_booking'),

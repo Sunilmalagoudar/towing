@@ -1,12 +1,14 @@
 import csv
 import json
 import math
+import base64
+from django.core.files.base import ContentFile
 from django.db import transaction
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.http import HttpResponse, JsonResponse, FileResponse
 from django.views.decorators.csrf import csrf_exempt
-from .models import Booking, Driver, NotificationLog, ContactMessage
+from .models import Booking, Driver, ServiceMan, NotificationLog, ContactMessage
 from .services import get_distance_and_duration, send_booking_notification
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
@@ -23,61 +25,92 @@ from PIL import Image
 
 def verify_image_genai(image_file):
     """
-    Verifies if the uploaded image is a genuine vehicle breakdown photo using Gemini AI.
-    Returns (is_valid: bool, reason: str).
-    - is_valid=True  -> genuine photo, allow the booking.
-    - is_valid=False -> clearly fake/stock image, block the booking.
+    Verifies if the uploaded image is a genuine vehicle breakdown photo.
+    Combines AI analysis with strict heuristic checks (size, resolution, metadata).
     """
+    # ── HEURISTIC CHECKS (Run even without AI) ───────────────────────────────
+    try:
+        img_temp = Image.open(image_file)
+        width, height = img_temp.size
+        
+        # 1. Resolution check: Real phone photos are usually > 2MP
+        # Modern phones are 12MP+, but we allow down to 0.4MP for high compression.
+        if (width * height) < 400000:  # Less than ~0.4 Megapixel
+             return False, "low_resolution_suspected_internet_thumbnail"
+
+        # 2. File size check: Real photos are rarely under 100KB
+        image_file.seek(0, 2) # Seek to end
+        file_size = image_file.tell()
+        image_file.seek(0)    # Reset
+        if file_size < 100000: # Less than 100KB
+            return False, "file_size_too_small_likely_compressed_web_image"
+
+        # 3. EXIF Metadata check
+        # NOTE: Many mobile browsers strip EXIF for privacy. 
+        # We will NO LONGER hard-reject based on missing metadata.
+        # Instead, we just note it for the AI to consider.
+        exif_data = img_temp._getexif()
+        has_exif = exif_data is not None
+        
+        # We only hard-reject if BOTH metadata is missing AND size is extremely small
+        if not has_exif and (file_size < 80000):
+            return False, "missing_metadata_and_very_small_size"
+
+    except Exception as e:
+        print(f"DEBUG: Heuristic check error: {e}")
+        # If we can't even open the image, something is wrong
+        return False, "invalid_image_format"
+
+    # ── AI ANALYSIS (If Key is Configured) ──────────────────────────────────
     api_key = getattr(settings, 'GEMINI_API_KEY', None)
     if not api_key or api_key == 'YOUR_GEMINI_API_KEY':
-        # No API Key configured: skip verification and allow all uploads.
-        # Set GEMINI_API_KEY in settings.py to enable strict AI checking.
-        print("DEBUG: Gemini API Key not configured -- skipping AI check, allowing upload.")
-        return True, "no_api_key_skipped"
+        # If no AI key, we rely solely on heuristics
+        print("DEBUG: Gemini API Key not configured -- using only heuristic checks.")
+        return True, "verified_by_heuristics_only"
 
     try:
         genai.configure(api_key=api_key)
         model = genai.GenerativeModel('gemini-1.5-flash')
+        
+        # Reset pointer for AI
+        image_file.seek(0)
         img = Image.open(image_file)
 
+        metadata_context = "The image HAS camera metadata." if has_exif else "The image has NO camera metadata (highly suspicious)."
+
         prompt = (
-            "You are a fraud-detection AI for a roadside assistance booking app. "
-            "Decide if this is a REAL photo taken by a driver at a breakdown or roadside incident scene.\n\n"
-            "ACCEPT ('YES') if the photo shows ANY of the following:\n"
-            "  - A vehicle stopped/parked on the roadside, a dirt road, or off the road.\n"
-            "  - A vehicle with visible damage: flat/blown tyre, dented body, cracked windscreen, "
-            "open bonnet/hood, smoke, leaking fluid, or parts visibly broken.\n"
-            "  - A vehicle with a person standing next to it on a road or outdoor setting.\n"
-            "  - A vehicle that appears stranded, tilted, or stuck.\n"
-            "  - Any candid, natural photo of a vehicle taken outdoors (road, field, parking lot, "
-            "dirt track) even if damage is not dramatic.\n"
-            "  - A photo taken with a mobile phone camera showing natural light or real-world "
-            "surroundings (trees, poles, other vehicles, dust, buildings).\n\n"
-            "REJECT ('NO') ONLY if it is CLEARLY one of these:\n"
-            "  - A professional studio/showroom photo with white or gradient background.\n"
-            "  - A branded marketing or advertisement image of a new clean car.\n"
-            "  - A photo obviously downloaded from the internet "
-            "(perfect centred composition, no real background, watermarks).\n"
-            "  - The image contains no vehicle at all.\n"
-            "  - An AI-generated or illustrated/cartoon image.\n\n"
-            "When in doubt, choose YES. Only reject if you are VERY CERTAIN it is a fake or stock image.\n"
+            f"Context: {metadata_context}\n"
+            f"Image Stats: {width}x{height} pixels, {file_size/1024:.1f}KB file size.\n\n"
+            "You are a PARANOID fraud-detection AI. Your ONLY job is to REJECT fake/internet images.\n"
+            "Respond with 'YES' ONLY if you are 100% sure this is a real-life photo taken at a breakdown scene.\n\n"
+            "REJECT ('NO') if you see ANY of these:\n"
+            "  - Professional lighting, perfect car paint, showroom/studio backgrounds.\n"
+            "  - Branded logos, watermarks, or text overlays (even small ones).\n"
+            "  - High-resolution 'wallpaper' style or marketing photography.\n"
+            "  - Perfectly centered, artistically composed shots.\n"
+            "  - Clean, shiny cars with no context of being stuck on a road.\n"
+            "  - Screenshots (look for UI elements or compression artifacts).\n\n"
+            "ACCEPT ('YES') ONLY if:\n"
+            "  - It looks like a messy, candid photo taken by a stressed driver.\n"
+            "  - It shows a real road, dirt, grass, or outdoor environment with natural lighting.\n"
+            "  - It shows clear evidence of a problem (flat tire, smoke, hood open).\n\n"
+            "When in doubt, say NO. It is better to reject a real photo than to accept a fake one.\n"
             "Respond with ONLY one word: 'YES' or 'NO'."
         )
 
-
         response = model.generate_content([prompt, img])
         text = response.text.strip().upper()
-        print(f"DEBUG: Gemini AI response: {text}")
+        print(f"DEBUG: Strict Gemini AI response: {text}")
 
         if 'YES' in text:
-            return True, "verified"
+            return True, "ai_verified"
         else:
-            return False, "not_breakdown"
+            return False, "ai_rejected_suspected_fake"
 
     except Exception as e:
-        print(f"DEBUG: GenAI Error during image verification: {e}")
-        # On API error, allow the upload so genuine users are not blocked
-        return True, "api_error_allowed"
+        print(f"DEBUG: GenAI Error: {e}")
+        # On API error, we still fall back to the heuristic result we already got
+        return True, "api_error_passed_by_heuristics"
 
 
 # ── Service Stations on Hubli–Belagavi NH48 corridor ─────────────────────────
@@ -130,29 +163,48 @@ def home(request):
         customer_name = request.POST.get('customer_name')
         customer_email = request.POST.get('customer_email')
         mobile = request.POST.get('mobile')
+        service_type = request.POST.get('service_type', 'TOWING')
         vehicle_brand = request.POST.get('vehicle_brand')
         vehicle_model = request.POST.get('vehicle_model')
         vehicle_details = f"{vehicle_brand} {vehicle_model}"
+        
+        # Handle both direct file upload and base64 camera capture
         breakdown_image = request.FILES.get('breakdown_image')
+        image_base64 = request.POST.get('breakdown_image_base64')
+        
+        if not breakdown_image and image_base64:
+            if 'base64,' in image_base64:
+                format, imgstr = image_base64.split(';base64,')
+                ext = format.split('/')[-1]
+                breakdown_image = ContentFile(base64.b64decode(imgstr), name=f"capture.{ext}")
+
         location = request.POST.get('location')
         problem_description = request.POST.get('problem_description')
 
         # ── AI Image Verification ───────────────────────────────────────────────
         is_genuine = True
         if breakdown_image:
-            breakdown_image.seek(0)
+            # For ContentFile, seek(0) is fine but it's already at start
+            if hasattr(breakdown_image, 'seek'):
+                breakdown_image.seek(0)
             is_genuine, rejection_reason = verify_image_genai(breakdown_image)
-            breakdown_image.seek(0)  # Reset pointer before saving
+            if hasattr(breakdown_image, 'seek'):
+                breakdown_image.seek(0)  # Reset pointer before saving
 
             if not is_genuine:
-                # Only reaches here when Gemini is configured AND says 'NO'
+                # Custom error message based on rejection reason
+                error_msg = "🚫 Invalid Image: Our system detected this as a fake, stock, or internet image."
+                if rejection_reason == "low_resolution_suspected_internet_thumbnail":
+                    error_msg = "🚫 Image Rejected: Resolution is too low. Please take a high-quality photo with your camera."
+                elif rejection_reason == "file_size_too_small_likely_compressed_web_image":
+                    error_msg = "🚫 Image Rejected: File size is too small, suggesting it was downloaded from the web."
+                elif rejection_reason == "missing_metadata_and_very_small_size":
+                    error_msg = "🚫 Image Rejected: No camera metadata found and file size is extremely small."
+
                 messages.error(
                     request,
-                    "🚫 Invalid Image: The photo you uploaded appears to be a stock or "
-                    "internet image of a car — not a real breakdown scene. "
-                    "Please take a genuine photo of your broken-down vehicle "
-                    "(e.g., showing a flat tyre, open bonnet, smoke, damage, or the vehicle stopped on roadside) "
-                    "and upload that."
+                    f"{error_msg} We only accept genuine, real-life photos taken at the breakdown scene "
+                    "(e.g., showing a flat tyre, open bonnet, smoke, damage, or the vehicle stuck on the roadside)."
                 )
                 return render(request, 'home.html')
         # ────────────────────────────────────────────────────────────────────────
@@ -188,7 +240,13 @@ def home(request):
             customer_lat = customer_lng = None
             
         destination = request.POST.get('final_destination')
-        if not destination:
+        if service_type == 'REPAIR':
+            # For repairs, the "destination" is the customer's location itself
+            # but we use the nearest station as a reference for distance calculation
+            nearest_hub_name, hub_dist = find_nearest_station(location)
+            hub_info = SERVICE_STATIONS.get(nearest_hub_name, SERVICE_STATIONS['Hubli'])
+            destination = f"{hub_info['lat']},{hub_info['lng']}"
+        elif not destination:
             destination = "Hubli, Karnataka, India"
 
         # If live GPS coords exist, use them as origin, else use text location
@@ -203,7 +261,12 @@ def home(request):
             import random
             distance = round(random.uniform(2.5, 45.0), 1)
         
-        total_price = distance * 70
+        # Pricing: ₹70/km + ₹300 service fee for on-site repairs
+        base_price = distance * 70
+        if service_type == 'REPAIR':
+            total_price = base_price + 300  # Flat ₹300 service fee for repair
+        else:
+            total_price = base_price
 
         # Fallback: keyword-based approximation if GPS not provided
         if not customer_lat or not customer_lng:
@@ -218,6 +281,7 @@ def home(request):
             customer_name=customer_name,
             customer_email=customer_email,
             mobile=mobile,
+            service_type=service_type,
             vehicle_brand=vehicle_brand,
             vehicle_model=vehicle_model,
             vehicle_details=vehicle_details,
@@ -341,16 +405,20 @@ def api_track_status(request, booking_id):
 def api_update_driver_location(request):
     if request.method == 'POST':
         try:
-            driver = Driver.objects.get(user=request.user)
+            driver = Driver.objects.filter(user=request.user).first()
+            serviceman = ServiceMan.objects.filter(user=request.user).first()
+            
+            profile = driver if driver else serviceman
+            if not profile:
+                return JsonResponse({'error': 'Not staff'}, status=403)
+                
             data = json.loads(request.body)
             lat = float(data.get('lat'))
             lng = float(data.get('lng'))
-            driver.current_lat = lat
-            driver.current_lng = lng
-            driver.save(update_fields=['current_lat', 'current_lng'])
+            profile.current_lat = lat
+            profile.current_lng = lng
+            profile.save(update_fields=['current_lat', 'current_lng'])
             return JsonResponse({'success': True, 'lat': lat, 'lng': lng})
-        except Driver.DoesNotExist:
-            return JsonResponse({'error': 'Not a driver'}, status=403)
         except Exception as e:
             return JsonResponse({'error': str(e)}, status=400)
     return JsonResponse({'error': 'POST only'}, status=405)
@@ -362,12 +430,12 @@ def export_bookings_csv(request):
     response['Content-Disposition'] = 'attachment; filename="roadside_bookings.csv"'
 
     writer = csv.writer(response)
-    writer.writerow(['Booking ID', 'Customer Name', 'Mobile', 'Status', 'Driver', 'Location', 'Created At'])
+    writer.writerow(['Booking ID', 'Customer Name', 'Mobile', 'Status', 'Driver/ServiceMan', 'Location', 'Created At'])
 
     bookings = Booking.objects.all().order_by('-created_at')
     for b in bookings:
-        driver_name = b.assigned_driver.user.get_full_name() if b.assigned_driver else 'N/A'
-        writer.writerow([b.booking_id, b.customer_name, b.mobile, b.get_status_display(), driver_name, b.location, b.created_at])
+        assigned_name = b.assigned_staff_name or 'N/A'
+        writer.writerow([b.booking_id, b.customer_name, b.mobile, b.status, assigned_name, b.location, b.created_at])
 
     return response
 
@@ -387,6 +455,7 @@ def admin_dashboard(request):
     pending_bookings = Booking.objects.filter(status='PENDING').count()
     completed_bookings = Booking.objects.filter(status='COMPLETED').count()
     active_drivers = Driver.objects.filter(is_active=True).count()
+    active_servicemen = ServiceMan.objects.filter(is_active=True).count()
     recent_bookings = bookings_qs.order_by('-created_at')[:10]
     print(f"DEBUG: Admin Dashboard loaded. Total bookings: {total_bookings}, Recent in view: {len(recent_bookings)}")
 
@@ -395,6 +464,7 @@ def admin_dashboard(request):
         'pending_bookings': pending_bookings,
         'completed_bookings': completed_bookings,
         'active_drivers': active_drivers,
+        'active_servicemen': active_servicemen,
         'recent_bookings': recent_bookings,
         'search_query': search_query,
     }
@@ -421,9 +491,15 @@ def admin_reports(request):
         avg_rating=Avg('bookings__rating')
     ).order_by('-avg_rating', '-completed_tasks')
     
+    serviceman_performance = ServiceMan.objects.annotate(
+        completed_tasks=Count('bookings', filter=Q(bookings__status='COMPLETED')),
+        avg_rating=Avg('bookings__rating')
+    ).order_by('-avg_rating', '-completed_tasks')
+    
     context = {
         'status_counts': status_counts,
         'driver_performance': driver_performance,
+        'serviceman_performance': serviceman_performance,
         'daily_bookings': daily_bookings,
         'daily_count': daily_count,
         'today': today,
@@ -496,6 +572,61 @@ def admin_driver_delete(request, driver_id):
     messages.success(request, f"Driver {name} and associated user account deleted.")
     return redirect('admin_driver_list')
 
+# --- Service Man Management ---
+
+@staff_member_required
+def admin_serviceman_registration(request):
+    if request.method == 'POST':
+        username = request.POST.get('username')
+        email = request.POST.get('email')
+        password = request.POST.get('password')
+        first_name = request.POST.get('first_name')
+        last_name = request.POST.get('last_name')
+        mobile = request.POST.get('mobile')
+        specialization = request.POST.get('specialization', 'General Repair')
+
+        if User.objects.filter(username=username).exists():
+            messages.error(request, "Username already exists.")
+        else:
+            user = User.objects.create_user(username=username, email=email, password=password, first_name=first_name, last_name=last_name)
+            ServiceMan.objects.create(user=user, mobile=mobile, specialization=specialization)
+            messages.success(request, f"Service Man {first_name} {last_name} registered successfully!")
+            return redirect('admin_serviceman_list')
+
+    return render(request, 'admin_serviceman_registration.html')
+
+@staff_member_required
+def admin_serviceman_list(request):
+    servicemen = ServiceMan.objects.all().select_related('user')
+    return render(request, 'admin_serviceman_list.html', {'servicemen': servicemen})
+
+@staff_member_required
+def admin_serviceman_edit(request, serviceman_id):
+    serviceman = get_object_or_404(ServiceMan, id=serviceman_id)
+    if request.method == 'POST':
+        serviceman.user.first_name = request.POST.get('first_name')
+        serviceman.user.last_name = request.POST.get('last_name')
+        serviceman.user.email = request.POST.get('email')
+        serviceman.mobile = request.POST.get('mobile')
+        serviceman.specialization = request.POST.get('specialization')
+        serviceman.is_active = request.POST.get('is_active') == 'on'
+        serviceman.user.save()
+        serviceman.save()
+        messages.success(request, f"Service Man {serviceman.user.get_full_name()} updated successfully.")
+        return redirect('admin_serviceman_list')
+    
+    return render(request, 'admin_serviceman_edit.html', {'serviceman': serviceman})
+
+@staff_member_required
+def admin_serviceman_delete(request, serviceman_id):
+    serviceman = get_object_or_404(ServiceMan, id=serviceman_id)
+    user = serviceman.user
+    name = user.get_full_name()
+    serviceman.delete()
+    user.delete()
+    messages.success(request, f"Service Man {name} and associated user account deleted.")
+    return redirect('admin_serviceman_list')
+
 # REST API Endpoint for Creating a Booking
 
 @csrf_exempt
@@ -522,14 +653,25 @@ def api_create_booking(request):
 def admin_assign_driver(request, booking_id):
     booking = get_object_or_404(Booking, id=booking_id)
     drivers = Driver.objects.filter(is_active=True)
+    servicemen = ServiceMan.objects.filter(is_active=True)
     
     if request.method == 'POST':
         driver_id = request.POST.get('driver_id')
+        serviceman_id = request.POST.get('serviceman_id')
         new_status = request.POST.get('status')
         
         if driver_id:
             driver = get_object_or_404(Driver, id=driver_id)
             booking.assigned_driver = driver
+            booking.assigned_service_man = None
+            if not new_status or new_status == 'PENDING':
+                booking.status = 'ASSIGNED'
+            else:
+                booking.status = new_status
+        elif serviceman_id:
+            serviceman = get_object_or_404(ServiceMan, id=serviceman_id)
+            booking.assigned_service_man = serviceman
+            booking.assigned_driver = None
             if not new_status or new_status == 'PENDING':
                 booking.status = 'ASSIGNED'
             else:
@@ -544,6 +686,7 @@ def admin_assign_driver(request, booking_id):
     context = {
         'booking': booking,
         'drivers': drivers,
+        'servicemen': servicemen,
     }
     return render(request, 'admin_assign_driver.html', context)
 
@@ -554,13 +697,14 @@ def driver_login(request):
         user = authenticate(request, username=username, password=password)
         if user is not None:
             login(request, user)
-            try:
-                # Check if the user is a driver
-                driver = Driver.objects.get(user=user)
+            # Check if user is Driver or ServiceMan
+            is_driver = Driver.objects.filter(user=user).exists()
+            is_serviceman = ServiceMan.objects.filter(user=user).exists()
+            
+            if is_driver or is_serviceman:
                 return redirect('driver_dashboard')
-            except Driver.DoesNotExist:
-                # User is not a driver
-                messages.error(request, "Invalid login for driver portal.")
+            else:
+                messages.error(request, "Invalid login for staff portal.")
                 logout(request)
         else:
             messages.error(request, "Invalid username or password.")
@@ -569,35 +713,53 @@ def driver_login(request):
 
 @login_required
 def driver_dashboard(request):
-    try:
-        driver = Driver.objects.get(user=request.user)
-    except Driver.DoesNotExist:
-        messages.error(request, "Access denied. You are not registered as a driver.")
+    driver = Driver.objects.filter(user=request.user).first()
+    serviceman = ServiceMan.objects.filter(user=request.user).first()
+    
+    if not driver and not serviceman:
+        messages.error(request, "Access denied. You are not registered as staff.")
         logout(request)
         return redirect('driver_login')
     
-    active_tasks = Booking.objects.filter(assigned_driver=driver).exclude(status='COMPLETED').order_by('-created_at')
-    task_history = Booking.objects.filter(assigned_driver=driver, status='COMPLETED').order_by('-updated_at')[:5]
+    if driver:
+        active_tasks = Booking.objects.filter(assigned_driver=driver).exclude(status='COMPLETED').order_by('-created_at')
+        task_history = Booking.objects.filter(assigned_driver=driver, status='COMPLETED').order_by('-updated_at')[:5]
+        role = "Towing Driver"
+        profile = driver
+    else:
+        active_tasks = Booking.objects.filter(assigned_service_man=serviceman).exclude(status='COMPLETED').order_by('-created_at')
+        task_history = Booking.objects.filter(assigned_service_man=serviceman, status='COMPLETED').order_by('-updated_at')[:5]
+        role = "Service Man"
+        profile = serviceman
     
     context = {
-        'driver': driver,
+        'profile': profile,
+        'role': role,
         'active_tasks': active_tasks,
         'task_history': task_history,
         'assigned_tasks_count': active_tasks.count(),
-        'completed_tasks_count': Booking.objects.filter(assigned_driver=driver, status='COMPLETED').count(),
+        'completed_tasks_count': Booking.objects.filter(
+            Q(assigned_driver=driver) if driver else Q(assigned_service_man=serviceman), 
+            status='COMPLETED'
+        ).count(),
     }
     return render(request, 'driver_dashboard.html', context)
 
 @login_required
 def update_task_status(request, booking_id):
     booking = get_object_or_404(Booking, id=booking_id)
-    # Ensure the task is assigned to this driver
-    try:
-        driver = Driver.objects.get(user=request.user)
-    except Driver.DoesNotExist:
-        return HttpResponse("Unauthorized", status=401)
     
-    if booking.assigned_driver != driver:
+    driver = Driver.objects.filter(user=request.user).first()
+    serviceman = ServiceMan.objects.filter(user=request.user).first()
+    
+    # Ensure the task is assigned to this user
+    is_assigned = False
+    if driver and booking.assigned_driver == driver:
+        is_assigned = True
+    elif serviceman and booking.assigned_service_man == serviceman:
+        is_assigned = True
+        
+    if not is_assigned:
         return HttpResponse("Unauthorized", status=401)
     
     if request.method == 'POST':

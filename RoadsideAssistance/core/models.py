@@ -4,14 +4,37 @@ import uuid
 
 class Driver(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='driver_profile')
+    name = models.CharField(max_length=100, null=True, blank=True)
     mobile = models.CharField(max_length=15)
     vehicle_number = models.CharField(max_length=20)
     is_active = models.BooleanField(default=True)
     current_lat = models.FloatField(default=15.3647)  # Default to Hubli
     current_lng = models.FloatField(default=75.1240)
 
+    def save(self, *args, **kwargs):
+        if self.user:
+            self.name = self.user.get_full_name() or self.user.username
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"{self.user.get_full_name()} ({self.vehicle_number})"
+        return f"{self.name} ({self.vehicle_number})"
+
+class ServiceMan(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='serviceman_profile')
+    name = models.CharField(max_length=100, null=True, blank=True)
+    mobile = models.CharField(max_length=15)
+    specialization = models.CharField(max_length=100, default='General Repair')
+    is_active = models.BooleanField(default=True)
+    current_lat = models.FloatField(default=15.3647)  # Default to Hubli
+    current_lng = models.FloatField(default=75.1240)
+
+    def save(self, *args, **kwargs):
+        if self.user:
+            self.name = self.user.get_full_name() or self.user.username
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} ({self.specialization})"
 
 class Booking(models.Model):
     STATUS_CHOICES = [
@@ -24,7 +47,13 @@ class Booking(models.Model):
         ('COMPLETED', 'Completed'),
     ]
 
+    SERVICE_TYPE_CHOICES = [
+        ('TOWING', 'Towing (Transport to Service Hub)'),
+        ('REPAIR', 'Repair (Service Man on-site)'),
+    ]
+
     booking_id = models.CharField(max_length=12, unique=True, editable=False)
+    service_type = models.CharField(max_length=10, choices=SERVICE_TYPE_CHOICES, default='TOWING')
     customer_name = models.CharField(max_length=100)
     customer_email = models.EmailField(max_length=100, default='customer@example.com')
     mobile = models.CharField(max_length=15)
@@ -43,6 +72,8 @@ class Booking(models.Model):
     payment_status = models.CharField(max_length=20, default='PENDING')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
     assigned_driver = models.ForeignKey(Driver, on_delete=models.SET_NULL, null=True, blank=True, related_name='bookings')
+    assigned_service_man = models.ForeignKey(ServiceMan, on_delete=models.SET_NULL, null=True, blank=True, related_name='bookings')
+    assigned_staff_name = models.CharField(max_length=100, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     # Customer GPS coordinates (auto-detected via browser Geolocation)
@@ -64,6 +95,12 @@ class Booking(models.Model):
 
         if not self.booking_id:
             self.booking_id = f"RSA-{uuid.uuid4().hex[:8].upper()}"
+
+        # Update staff name automatically
+        if self.assigned_driver:
+            self.assigned_staff_name = self.assigned_driver.user.get_full_name()
+        elif self.assigned_service_man:
+            self.assigned_staff_name = self.assigned_service_man.user.get_full_name()
 
         super().save(*args, **kwargs)
 

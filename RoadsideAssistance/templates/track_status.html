@@ -34,6 +34,10 @@
                         <p class="h5 fw-bold text-primary">{{ booking.booking_id }}</p>
                     </div>
                     <div class="col-sm-6">
+                        <p class="text-muted mb-1 small fw-bold text-uppercase">Service Type</p>
+                        <p class="h5 fw-bold text-success">{{ booking.get_service_type_display }}</p>
+                    </div>
+                    <div class="col-sm-6">
                         <p class="text-muted mb-1 small fw-bold text-uppercase">Created At</p>
                         <p class="h5 fw-bold">{{ booking.created_at|date:"M d, Y H:i" }}</p>
                     </div>
@@ -79,6 +83,12 @@
                                             <span class="text-muted">Rate per km:</span>
                                             <span class="fw-bold">₹70.00</span>
                                         </div>
+                                        {% if booking.service_type == 'REPAIR' %}
+                                        <div class="d-flex justify-content-between mb-2">
+                                            <span class="text-muted">On-site Service Fee:</span>
+                                            <span class="fw-bold">₹300.00</span>
+                                        </div>
+                                        {% endif %}
                                         <hr class="my-3">
                                         <div class="d-flex justify-content-between align-items-center">
                                             <span class="h5 fw-bold mb-0 text-dark">Total Payable Amount:</span>

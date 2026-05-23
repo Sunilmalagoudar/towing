@@ -497,6 +497,23 @@
             });
         }
 
+        // ── Service Type Logic (Towing vs Repair) ───────────────────────────
+        const serviceTypeSelect = document.getElementById('service_type');
+        const destinationSection = document.getElementById('destination-section');
+        const destinationPreset = document.getElementById('destination_preset');
+
+        if (serviceTypeSelect && destinationSection) {
+            serviceTypeSelect.addEventListener('change', function() {
+                if (this.value === 'REPAIR') {
+                    destinationSection.classList.add('d-none');
+                    destinationPreset.required = false;
+                } else {
+                    destinationSection.classList.remove('d-none');
+                    destinationPreset.required = true;
+                }
+            });
+        }
+
         // ── Destination Logic ────────────────────────────────────────────────
         const destPreset = document.getElementById('destination_preset');
         const destCustomRow = document.getElementById('destination-custom-row');
@@ -522,6 +539,70 @@
                 }
             });
         }
+
+        // ── Camera Capture Logic ───────────────────────────────────────────
+        const openCameraBtn = document.getElementById('open-camera-btn');
+        const captureBtn    = document.getElementById('capture-btn');
+        const retakeBtn     = document.getElementById('retake-btn');
+        const video         = document.getElementById('camera-video');
+        const canvas        = document.getElementById('camera-canvas');
+        const photoPreview  = document.getElementById('photo-preview');
+        const base64Input   = document.getElementById('breakdown_image_base64');
+        
+        const cameraInitContainer    = document.getElementById('camera-init-container');
+        const cameraPreviewContainer = document.getElementById('camera-preview-container');
+        const photoPreviewContainer  = document.getElementById('photo-preview-container');
+
+        let stream = null;
+
+        openCameraBtn.addEventListener('click', async function() {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: 'environment' }, 
+                    audio: false 
+                });
+                video.srcObject = stream;
+                cameraInitContainer.classList.add('d-none');
+                cameraPreviewContainer.classList.remove('d-none');
+            } catch (err) {
+                alert("Could not access camera. Please ensure you have given permission.");
+                console.error("Camera error:", err);
+            }
+        });
+
+        captureBtn.addEventListener('click', function() {
+            const context = canvas.getContext('2d');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+            
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            base64Input.value = dataUrl;
+            photoPreview.src = dataUrl;
+            
+            // Stop camera stream
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+            
+            cameraPreviewContainer.classList.add('d-none');
+            photoPreviewContainer.classList.remove('d-none');
+        });
+
+        retakeBtn.addEventListener('click', function() {
+            photoPreviewContainer.classList.add('d-none');
+            openCameraBtn.click(); // Re-open camera
+        });
+
+        // Form validation for camera photo
+        const form = document.querySelector('form[action="{% url 'home' %}"]');
+        form.addEventListener('submit', function(e) {
+            if (!base64Input.value) {
+                e.preventDefault();
+                alert("Please capture a photo of the breakdown before submitting.");
+                openCameraBtn.focus();
+            }
+        });
     });
 </script>
 {% endblock %}
@@ -553,6 +634,13 @@
                                 placeholder="9876543210">
                         </div>
                         <div class="col-md-6">
+                            <label for="service_type" class="form-label">Service Needed</label>
+                            <select class="form-select" id="service_type" name="service_type" required>
+                                <option value="TOWING" selected>Towing (Transport to Hub)</option>
+                                <option value="REPAIR">Service Man (Repair on-site)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
                             <label for="vehicle_brand" class="form-label">Vehicle Brand</label>
                             <select class="form-select" id="vehicle_brand" name="vehicle_brand" required>
                                 <option value="" selected disabled>Select Brand...</option>
@@ -572,16 +660,45 @@
                             </select>
                         </div>
                         <div class="col-12">
-                            <label for="breakdown_image" class="form-label fw-semibold">📸 Upload Breakdown Picture <span class="badge bg-danger ms-1">AI Verified</span></label>
-                            <input type="file" class="form-control" id="breakdown_image" name="breakdown_image" accept="image/*" required>
-                            <div class="form-text text-muted mt-1">
+                            <label class="form-label fw-semibold">📸 Capture Breakdown Picture <span class="badge bg-danger ms-1">Strict AI Verification</span></label>
+                            
+                            <!-- Camera Interface -->
+                            <div class="camera-container border rounded p-3 bg-light text-center">
+                                <div id="camera-preview-container" class="mb-3 d-none">
+                                    <video id="camera-video" width="100%" height="auto" autoplay playsinline class="rounded shadow-sm"></video>
+                                    <button type="button" id="capture-btn" class="btn btn-danger mt-2">
+                                        <i class="fas fa-camera me-2"></i> Capture Photo
+                                    </button>
+                                </div>
+                                
+                                <div id="photo-preview-container" class="mb-3 d-none">
+                                    <img id="photo-preview" src="" alt="Captured breakdown" class="img-fluid rounded shadow-sm">
+                                    <button type="button" id="retake-btn" class="btn btn-outline-secondary mt-2">
+                                        <i class="fas fa-redo me-2"></i> Retake Photo
+                                    </button>
+                                </div>
+
+                                <div id="camera-init-container">
+                                    <button type="button" id="open-camera-btn" class="btn btn-warning fw-bold px-4 py-3">
+                                        <i class="fas fa-camera-retro me-2"></i> Open Camera to Take Photo
+                                    </button>
+                                    <p class="text-muted small mt-2 mb-0">Direct camera access ensures photo genuineness.</p>
+                                </div>
+
+                                <!-- Hidden inputs for image data -->
+                                <input type="hidden" id="breakdown_image_base64" name="breakdown_image_base64">
+                                <canvas id="camera-canvas" class="d-none"></canvas>
+                            </div>
+
+                            <div class="form-text text-muted mt-2">
                                 <i class="fas fa-info-circle text-primary me-1"></i>
-                                <strong>Upload a real photo taken at the breakdown scene.</strong>
-                                The image must show visible evidence of a breakdown —
-                                e.g., flat/blown tyre, open bonnet, smoke, body damage, or your vehicle stuck on the roadside.
-                                <span class="text-danger fw-semibold">
-                                    ⚠️ Stock photos, internet images, or pictures of undamaged cars will be rejected.
-                                </span>
+                                <strong>Capture a real photo at the scene.</strong>
+                                The system will reject:
+                                <ul class="text-danger fw-semibold small mt-1 mb-0">
+                                    <li>❌ Internet images / Stock photos</li>
+                                    <li>❌ Screenshots or images with watermarks</li>
+                                    <li>❌ Photos of undamaged vehicles</li>
+                                </ul>
                             </div>
                         </div>
                         <div class="col-12">
@@ -648,7 +765,7 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="col-12">
+                        <div class="col-12" id="destination-section">
                             <label for="destination_preset" class="form-label fw-semibold">🏁 Drop-off Destination</label>
                             <select class="form-select mb-2" id="destination_preset" name="destination_preset" required>
                                 <option value="" selected disabled>Select Destination Hub...</option>

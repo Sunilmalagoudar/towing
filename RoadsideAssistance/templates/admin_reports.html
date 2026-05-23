@@ -35,6 +35,16 @@
             </div>
         </div>
     </div>
+    <div class="col-md-6">
+        <div class="card shadow h-100">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0">Service Man Performance Leaderboard</h5>
+            </div>
+            <div class="card-body">
+                <canvas id="serviceChart" height="250"></canvas>
+            </div>
+        </div>
+    </div>
 </div>
 
 <div class="row">
@@ -114,6 +124,34 @@
             }, {
                 label: 'Avg Rating',
                 data: [{% for driver in driver_performance %}{{ driver.avg_rating|default:0 }},{% endfor %}],
+                backgroundColor: '#ffc107',
+                type: 'line',
+                yAxisID: 'y1',
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: { beginAtZero: true, title: { display: true, text: 'Tasks' } },
+                y1: { beginAtZero: true, position: 'right', max: 5, title: { display: true, text: 'Rating' } }
+            }
+        }
+    });
+
+    // Service Man Performance Chart
+    const serviceCtx = document.getElementById('serviceChart').getContext('2d');
+    new Chart(serviceCtx, {
+        type: 'bar',
+        data: {
+            labels: [{% for sm in serviceman_performance %}'{{ sm.user.first_name }}',{% endfor %}],
+            datasets: [{
+                label: 'Completed Tasks',
+                data: [{% for sm in serviceman_performance %}{{ sm.completed_tasks }},{% endfor %}],
+                backgroundColor: '#0d6efd',
+            }, {
+                label: 'Avg Rating',
+                data: [{% for sm in serviceman_performance %}{{ sm.avg_rating|default:0 }},{% endfor %}],
                 backgroundColor: '#ffc107',
                 type: 'line',
                 yAxisID: 'y1',

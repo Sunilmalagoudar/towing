@@ -5,14 +5,71 @@
 {% block content %}
 <div class="row mb-4">
     <div class="col-12 d-flex justify-content-between align-items-center">
-        <h2 class="fw-bold">Welcome, {{ driver.user.first_name }}!</h2>
+        <h2 class="fw-bold">Welcome, {{ profile.user.first_name }}!</h2>
         <a href="{% url 'logout' %}" class="btn btn-outline-danger btn-sm">Logout</a>
     </div>
     <div class="col-12 mt-2">
-        <p class="text-muted"><i class="fas fa-truck me-2"></i>Vehicle Number: <strong>{{ driver.vehicle_number }}</strong></p>
+        <p class="text-muted">
+            <i class="fas {% if role == 'Service Man' %}fa-tools{% else %}fa-truck{% endif %} me-2"></i>
+            Role: <strong>{{ role }}</strong>
+            {% if profile.vehicle_number %}
+                | Vehicle Number: <strong>{{ profile.vehicle_number }}</strong>
+            {% elif profile.specialization %}
+                | Specialization: <strong>{{ profile.specialization }}</strong>
+            {% endif %}
+        </p>
         <hr>
     </div>
 </div>
+
+<!-- ══════════════════════════════════════════════════════════
+     LIVE GPS SHARING PANEL  (Zomato/Swiggy-style)
+     ══════════════════════════════════════════════════════════ -->
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header py-3 d-flex align-items-center justify-content-between"
+                 style="background:linear-gradient(135deg,#1a1a2e,#16213e);color:#fff;">
+                <div>
+                    <i class="fas fa-satellite-dish me-2 text-warning"></i>
+                    <strong>Live Location Sharing</strong>
+                    <span class="badge bg-secondary ms-2 fs-6" id="gps-status-badge">OFF</span>
+                </div>
+                <div class="d-flex align-items-center gap-3">
+                    <span class="text-white-50 small" id="gps-coords-text">—</span>
+                    <button class="btn btn-warning fw-bold px-4" id="gps-toggle-btn" onclick="toggleGPS()">
+                        <i class="fas fa-play me-1"></i> Start Sharing
+                    </button>
+                </div>
+            </div>
+            <div class="card-body p-0" id="gps-map-container" style="display:none;">
+                <div id="driver-live-map" style="height:280px;width:100%;"></div>
+                <div class="p-3 d-flex flex-wrap gap-3 align-items-center justify-content-between bg-light border-top">
+                    <div class="d-flex gap-4">
+                        <div>
+                            <small class="text-muted d-block text-uppercase fw-bold" style="font-size:.68rem;">Latitude</small>
+                            <span class="fw-bold text-dark" id="live-lat">—</span>
+                        </div>
+                        <div>
+                            <small class="text-muted d-block text-uppercase fw-bold" style="font-size:.68rem;">Longitude</small>
+                            <span class="fw-bold text-dark" id="live-lng">—</span>
+                        </div>
+                        <div>
+                            <small class="text-muted d-block text-uppercase fw-bold" style="font-size:.68rem;">Accuracy</small>
+                            <span class="fw-bold text-dark" id="live-acc">—</span>
+                        </div>
+                        <div>
+                            <small class="text-muted d-block text-uppercase fw-bold" style="font-size:.68rem;">Last Update</small>
+                            <span class="fw-bold text-dark" id="live-time">—</span>
+                        </div>
+                    </div>
+                    <span class="badge bg-secondary fs-6 px-3 py-2" id="push-status">Waiting…</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<!-- ══════════════════════════════════════════════════════════ -->
 
 <div class="row g-4 mb-5">
     <div class="col-md-4">
@@ -100,7 +157,8 @@
                                         </li>
                                         <li><hr class="dropdown-divider"></li>
                                         <li>
-                                            <button type="button" class="dropdown-item py-2 text-primary" data-bs-toggle="modal" data-bs-target="#qrModal{{ booking.id }}">
+                                            <button type="button" class="dropdown-item py-2 text-primary"
+                                                data-bs-toggle="modal" data-bs-target="#qrModal{{ booking.id }}">
                                                 <i class="fas fa-qrcode me-2"></i>Show Payment QR
                                             </button>
                                         </li>
@@ -117,7 +175,7 @@
                                             </div>
                                             <div class="modal-body py-4">
                                                 <h6 class="fw-bold mb-3">Scan to Pay: ₹{{ booking.total_price }}</h6>
-                                                <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=upi://pay?pa=roadassist@upi%26pn=RoadsideAssistance%26am={{ booking.total_price }}%26cu=INR%26tn=BookingID-{{ booking.booking_id }}" 
+                                                <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=upi://pay?pa=roadassist@upi%26pn=RoadsideAssistance%26am={{ booking.total_price }}%26cu=INR%26tn=BookingID-{{ booking.booking_id }}"
                                                      alt="UPI QR Code" class="img-fluid border p-2 bg-white rounded shadow-sm">
                                                 <p class="small text-muted mt-3 mb-0">Distance: {{ booking.distance }} km</p>
                                                 <p class="small fw-bold mt-1">UPI ID: roadassist@upi</p>
@@ -129,7 +187,7 @@
                         </tr>
                         {% empty %}
                         <tr>
-                            <td colspan="5" class="text-center py-5 text-muted">
+                            <td colspan="6" class="text-center py-5 text-muted">
                                 <i class="fas fa-check-circle fs-1 mb-3 text-success d-block"></i>
                                 No active assignments at the moment.
                             </td>
@@ -177,4 +235,126 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+/* ── Zomato/Swiggy-style live driver GPS ──────────────────────── */
+(function(){
+    var watchId   = null;
+    var pushTimer = null;
+    var map       = null;
+    var driverMk  = null;
+    var isSharing = false;
+    var lastLat   = null;
+    var lastLng   = null;
+    var animFrame = null;
+
+    function g(id){ return document.getElementById(id); }
+
+    function getCsrf(){
+        var c = document.cookie.split(';').find(function(s){ return s.trim().startsWith('csrftoken='); });
+        return c ? c.trim().split('=')[1] : '';
+    }
+
+    function pushLocation(lat, lng){
+        fetch('/api/driver/update-location/', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json','X-CSRFToken':getCsrf()},
+            body: JSON.stringify({lat:lat, lng:lng})
+        })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+            g('push-status').textContent = d.success
+                ? ('✅ Sent at ' + new Date().toLocaleTimeString())
+                : ('⚠️ Failed: ' + JSON.stringify(d));
+            g('push-status').className = 'badge fs-6 px-3 py-2 ' + (d.success ? 'bg-success' : 'bg-danger');
+        })
+        .catch(function(){
+            g('push-status').textContent = '⚠️ Network error';
+            g('push-status').className   = 'badge bg-danger fs-6 px-3 py-2';
+        });
+    }
+
+    function initMap(lat, lng){
+        if(map) return;
+        map = L.map('driver-live-map').setView([lat, lng], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    {attribution:'© OpenStreetMap'}).addTo(map);
+        var icon = L.divIcon({
+            html: '<div style="background:#ffc107;border-radius:50%;width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:22px;box-shadow:0 0 0 6px rgba(255,193,7,.35);">🚗</div>',
+            className:'', iconSize:[44,44], iconAnchor:[22,22]
+        });
+        driverMk = L.marker([lat,lng],{icon:icon}).addTo(map)
+                    .bindPopup('<b>📍 You are here</b>').openPopup();
+    }
+
+    function animateTo(toLat, toLng){
+        if(!driverMk) return;
+        if(animFrame) cancelAnimationFrame(animFrame);
+        var from = driverMk.getLatLng(), step = 0, steps = 30;
+        (function tick(){
+            step++;
+            var t = step/steps;
+            driverMk.setLatLng([from.lat+(toLat-from.lat)*t, from.lng+(toLng-from.lng)*t]);
+            if(step < steps) animFrame = requestAnimationFrame(tick);
+        })();
+    }
+
+    function onPos(pos){
+        var lat = pos.coords.latitude;
+        var lng = pos.coords.longitude;
+        lastLat = lat; lastLng = lng;
+        g('live-lat').textContent  = lat.toFixed(6);
+        g('live-lng').textContent  = lng.toFixed(6);
+        g('live-acc').textContent  = Math.round(pos.coords.accuracy) + ' m';
+        g('live-time').textContent = new Date().toLocaleTimeString();
+        g('gps-coords-text').textContent = lat.toFixed(4) + ', ' + lng.toFixed(4);
+        if(!map){ initMap(lat,lng); } else { animateTo(lat,lng); map.panTo([lat,lng]); }
+    }
+
+    function onErr(err){
+        g('push-status').textContent = '❌ GPS: ' + err.message;
+        g('push-status').className   = 'badge bg-danger fs-6 px-3 py-2';
+    }
+
+    window.toggleGPS = function(){
+        if(!isSharing){
+            if(!navigator.geolocation){
+                alert('GPS not supported. Please open this in Chrome on your mobile phone.');
+                return;
+            }
+            isSharing = true;
+            g('gps-toggle-btn').innerHTML = '<i class="fas fa-stop me-1"></i> Stop Sharing';
+            g('gps-toggle-btn').className = 'btn btn-danger fw-bold px-4';
+            g('gps-status-badge').textContent = 'LIVE';
+            g('gps-status-badge').className   = 'badge bg-success ms-2 fs-6';
+            g('gps-map-container').style.display = 'block';
+
+            watchId   = navigator.geolocation.watchPosition(onPos, onErr,
+                            {enableHighAccuracy:true, timeout:10000, maximumAge:0});
+            pushTimer = setInterval(function(){
+                if(lastLat!==null) pushLocation(lastLat, lastLng);
+            }, 5000);
+
+            navigator.geolocation.getCurrentPosition(function(p){
+                onPos(p); pushLocation(p.coords.latitude, p.coords.longitude);
+            }, onErr, {enableHighAccuracy:true});
+
+        } else {
+            isSharing = false;
+            if(watchId!==null)   navigator.geolocation.clearWatch(watchId);
+            if(pushTimer!==null) clearInterval(pushTimer);
+            watchId = null; pushTimer = null;
+
+            g('gps-toggle-btn').innerHTML = '<i class="fas fa-play me-1"></i> Start Sharing';
+            g('gps-toggle-btn').className = 'btn btn-warning fw-bold px-4';
+            g('gps-status-badge').textContent = 'OFF';
+            g('gps-status-badge').className   = 'badge bg-secondary ms-2 fs-6';
+            g('push-status').textContent = 'Stopped';
+            g('push-status').className   = 'badge bg-secondary fs-6 px-3 py-2';
+        }
+    };
+}());
+</script>
 {% endblock %}

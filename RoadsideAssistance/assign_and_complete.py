@@ -15,9 +15,9 @@ def simulate_flow():
     if not driver:
         # Create a dummy driver if none exists
         user, created = User.objects.get_or_create(username='test_driver', defaults={
-            'first_name': 'Rahul',
-            'last_name': 'Sharma',
-            'email': 'rahul@example.com'
+            'first_name': 'Sunil',
+            'last_name': 'Malagoudar',
+            'email': 'driver@example.com'
         })
         if created:
             user.set_password('password123')

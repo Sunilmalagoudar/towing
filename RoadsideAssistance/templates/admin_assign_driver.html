@@ -16,6 +16,14 @@
                         <p class="h5">{{ booking.customer_name }}</p>
                     </div>
                     <div class="col-md-6">
+                        <p class="text-muted small fw-bold text-uppercase mb-1">Service Type</p>
+                        <p class="h5">
+                            <span class="badge {% if booking.service_type == 'TOWING' %}bg-info{% else %}bg-primary{% endif %}">
+                                {{ booking.get_service_type_display }}
+                            </span>
+                        </p>
+                    </div>
+                    <div class="col-md-6 mt-3">
                         <p class="text-muted small fw-bold text-uppercase mb-1">Mobile</p>
                         <p class="h5">{{ booking.mobile }}</p>
                     </div>
@@ -34,9 +42,10 @@
                 <form method="POST">
                     {% csrf_token %}
                     <div class="row g-3">
+                        {% if booking.service_type == 'TOWING' %}
                         <div class="col-md-6">
-                            <label for="driver_id" class="form-label fw-bold">Assign Driver</label>
-                            <select class="form-select" id="driver_id" name="driver_id">
+                            <label for="driver_id" class="form-label fw-bold">Assign Towing Driver</label>
+                            <select class="form-select border-primary" id="driver_id" name="driver_id">
                                 <option value="">-- Select Driver --</option>
                                 {% for driver in drivers %}
                                 <option value="{{ driver.id }}" {% if booking.assigned_driver.id == driver.id %}selected{% endif %}>
@@ -45,6 +54,19 @@
                                 {% endfor %}
                             </select>
                         </div>
+                        {% else %}
+                        <div class="col-md-6">
+                            <label for="serviceman_id" class="form-label fw-bold">Assign Service Man</label>
+                            <select class="form-select border-primary" id="serviceman_id" name="serviceman_id">
+                                <option value="">-- Select Service Man --</option>
+                                {% for sm in servicemen %}
+                                <option value="{{ sm.id }}" {% if booking.assigned_service_man.id == sm.id %}selected{% endif %}>
+                                    {{ sm.user.get_full_name }} ({{ sm.specialization }})
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        {% endif %}
                         <div class="col-md-6">
                             <label for="status" class="form-label fw-bold">Update Status</label>
                             <select class="form-select" id="status" name="status">
